@@ -82,6 +82,16 @@ the protocol and server behaviour behind them is covered by the 355 automated te
    `prod-deps`/`agent-deps` stages failed (`EUSAGE … Missing: @types/ws@8.18.2 from lock file`) and a
    clean clone would have failed too. Regenerated the lock: only the 5 workspace version bumps to
    `0.1.0` plus 177 previously-missing package entries; **no dependency version changed**.
+   **Follow-up (caught by a user on a fresh clone):** the scaffold lock also carried an invalid
+   empty entry `"node_modules/@smithy/core": {}` (plus 442 entries without `resolved`/`integrity`).
+   `npm ci` skips packages with empty entries, so `@cline/core` failed at runtime with
+   `Cannot find module '@smithy/core/event-streams'` on a clean `npm ci` (and in the Docker agent
+   image). `npm install --package-lock-only` would not repair it (the entry was simply dropped), so
+   the lock was regenerated **from scratch in a clean room without `node_modules`**: 683 packages,
+   0 invalid, `@smithy/core@3.43.3` resolved with integrity. The only differences vs. the previous
+   lock are `@smithy/core` (empty → 3.43.3) and nested `semver`/`lru-cache` re-hoisting — no
+   dependency upgrades. Verified with clean-room `npm ci` (agent workspace, `--omit=dev`: 321
+   packages, `import('@cline/core')` OK) and a full repo `npm ci` (602 packages) + quality gate.
 
 3. **`@cline/core@0.2.3` cannot spawn a detached hub from the npm package.**
    `ensureDetachedHubServer` launches `node <@cline/core>/dist/entry.js`, but the published tarball
