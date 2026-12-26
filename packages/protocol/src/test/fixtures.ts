@@ -211,6 +211,28 @@ export const rpcFixtures: RpcFixtureMap = {
 		result: { models: [providerModelFixture] },
 	},
 	"approvals.pending": { params: {}, result: { approvals: [approvalRequestViewFixture] } },
+	"workspace.files": {
+		params: { workspaceRoot: "/srv/repo", query: "src", limit: 50 },
+		result: { files: ["src/app.ts", "src/index.ts"] },
+	},
+	"workspace.commands": {
+		params: { workspaceRoot: "/srv/repo" },
+		result: {
+			commands: [
+				{ name: "release-notes", kind: "workflow", description: "Draft release notes" },
+				{ name: "unity-pipeline", kind: "skill" },
+			],
+		},
+	},
+	"workspace.dirs": {
+		params: { path: "/srv" },
+		result: {
+			path: "/srv",
+			parent: "/",
+			entries: [{ name: "repo", path: "/srv/repo" }],
+			shortcuts: [{ label: "Home", path: "/home/dev" }],
+		},
+	},
 };
 
 // --------------------------------------------------------- agent frames

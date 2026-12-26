@@ -46,12 +46,12 @@ describe("buildSessionStartInput", () => {
 		expect((input as { prompt?: string }).prompt).toBeUndefined();
 	});
 
-	it("uses params.workspaceRoot for cwd and opts.cwd as the fallback", () => {
+	it("uses params.workspaceRoot as the session workspace and cwd, with opts.cwd as fallback", () => {
 		const withParam = buildSessionStartInput(params({ workspaceRoot: "/other" }), {
 			workspaceRoot: "/repo",
 			cwd: "/start",
 		});
-		expect(withParam.config.workspaceRoot).toBe("/repo");
+		expect(withParam.config.workspaceRoot).toBe("/other");
 		expect(withParam.config.cwd).toBe("/other");
 
 		const withOptsCwd = buildSessionStartInput(params(), {

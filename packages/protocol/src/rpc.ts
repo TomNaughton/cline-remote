@@ -9,6 +9,11 @@ import {
 	SendParamsSchema,
 	SessionSummarySchema,
 	StartSessionParamsSchema,
+	WorkspaceCommandsParamsSchema,
+	WorkspaceCommandViewSchema,
+	WorkspaceDirsParamsSchema,
+	WorkspaceDirsResultSchema,
+	WorkspaceFilesParamsSchema,
 } from "./domain.js";
 import { formatIssues, ProtocolError } from "./errors.js";
 
@@ -120,6 +125,31 @@ export const AGENT_RPC = {
 		result: z.object({ approvals: z.array(ApprovalRequestViewSchema) }),
 		mode: "request",
 		timeoutMs: 10_000,
+	},
+	/**
+	 * Workspace file listing for `@` mention autocomplete. Paths are workspace-relative with POSIX
+	 * separators; files whose path contains whitespace are excluded (`@cline/core` parses mentions
+	 * as `@\S+`, so they could never resolve).
+	 */
+	"workspace.files": {
+		params: WorkspaceFilesParamsSchema,
+		result: z.object({ files: z.array(z.string()) }),
+		mode: "request",
+		timeoutMs: 15_000,
+	},
+	/** Runtime slash commands (skills and workflows) configured for a workspace. */
+	"workspace.commands": {
+		params: WorkspaceCommandsParamsSchema,
+		result: z.object({ commands: z.array(WorkspaceCommandViewSchema) }),
+		mode: "request",
+		timeoutMs: 15_000,
+	},
+	/** Directory listing on the agent machine (workspace folder picker). Directories only. */
+	"workspace.dirs": {
+		params: WorkspaceDirsParamsSchema,
+		result: WorkspaceDirsResultSchema,
+		mode: "request",
+		timeoutMs: 15_000,
 	},
 } as const satisfies Record<string, AgentRpcSpec>;
 

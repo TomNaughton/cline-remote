@@ -131,6 +131,7 @@ describe("resolveAgentConfig", () => {
 		expect(config.token).toBe("crp_abc");
 		expect(config.name).toBe("test-host");
 		expect(config.workspaceRoot).toBe(cwd);
+		expect(config.workspaces).toEqual([cwd]);
 		expect(config.spawnHub).toBe(true);
 		expect(config.approvalTimeoutMs).toBe(600_000);
 		expect(config.reconnect).toEqual({ minMs: 1_000, maxMs: 60_000 });
@@ -191,6 +192,51 @@ describe("resolveAgentConfig", () => {
 		expect(config.name).toBe("env-box");
 		expect(config.logLevel).toBe("warn");
 		expect(config.workspaceRoot).toBe(path.resolve(cwd, "env-workspace"));
+	});
+
+	it("accepts repeated --workspace flags with the first as the primary workspace", () => {
+		const cwd = path.join(tmpdir(), "cline-remote-multi");
+		const config = resolveAgentConfig(
+			[
+				"--server",
+				"http://localhost:8080",
+				"--token",
+				"crp_x",
+				"--workspace",
+				"alpha",
+				"--workspace",
+				"beta",
+				"--workspace",
+				"alpha",
+			],
+			{},
+			fakePlatform({ cwd: () => cwd }),
+		);
+		expect(config.workspaces).toEqual([path.resolve(cwd, "alpha"), path.resolve(cwd, "beta")]);
+		expect(config.workspaceRoot).toBe(path.resolve(cwd, "alpha"));
+	});
+
+	it("rejects when any repeated --workspace directory is missing", () => {
+		const cwd = path.join(tmpdir(), "cline-remote-multi-missing");
+		expect(() =>
+			resolveAgentConfig(
+				[
+					"--server",
+					"http://localhost:8080",
+					"--token",
+					"crp_x",
+					"--workspace",
+					"present",
+					"--workspace",
+					"missing",
+				],
+				{},
+				fakePlatform({
+					cwd: () => cwd,
+					isDirectory: (target: string) => !target.endsWith("missing"),
+				}),
+			),
+		).toThrow(AgentConfigError);
 	});
 
 	it("rejects a missing --workspace directory unless a hub override is given", () => {

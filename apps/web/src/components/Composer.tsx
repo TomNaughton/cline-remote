@@ -1,10 +1,38 @@
-import type { ProviderModelView, ReasonLevel } from "@cline-remote/protocol";
-import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+import type { ProviderModelView, ReasonLevel, WorkspaceCommandView } from "@cline-remote/protocol";
+import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
 	resolveActiveSessionSelection,
 	resolveNewSessionSelection,
 } from "../lib/composer-selection";
-import { useAppStore } from "../lib/store";
+import {
+	applyCompletion,
+	BUILTIN_SLASH_COMPLETIONS,
+	type CompletionToken,
+	filterSlashCompletions,
+	findMentionQuery,
+	findSlashQuery,
+	type SlashCompletion,
+} from "../lib/mention";
+import { useAppStore, workspaceCommandsKey } from "../lib/store";
+import { pathBasename } from "../lib/workspace-browse";
+import { WorkspaceBrowserDialog } from "./WorkspaceBrowserDialog";
+
+const CUSTOM_WORKSPACE = "__custom__";
+const MENTION_DEBOUNCE_MS = 150;
+const EMPTY_COMMANDS: WorkspaceCommandView[] = [];
+
+interface MentionState {
+	token: CompletionToken;
+	items: string[];
+	index: number;
+	loading: boolean;
+}
+
+interface SlashState {
+	token: CompletionToken;
+	items: SlashCompletion[];
+	index: number;
+}
 
 const REASON_LEVELS: Array<{ value: ReasonLevel; label: string }> = [
 	{ value: "none", label: "No reasoning" },
@@ -47,6 +75,8 @@ export function Composer() {
 	const clearError = useAppStore((state) => state.actions.clearError);
 	const loadCatalog = useAppStore((state) => state.actions.loadCatalog);
 	const loadModels = useAppStore((state) => state.actions.loadModels);
+	const searchWorkspaceFiles = useAppStore((state) => state.actions.searchWorkspaceFiles);
+	const loadWorkspaceCommands = useAppStore((state) => state.actions.loadWorkspaceCommands);
 
 	const [prompt, setPrompt] = useState("");
 	const [mode, setMode] = useState<"act" | "plan">("act");
@@ -57,6 +87,14 @@ export function Composer() {
 	const [reasonLevel, setReasonLevel] = useState<ReasonLevel>("none");
 	const [submitting, setSubmitting] = useState(false);
 	const [takingOver, setTakingOver] = useState(false);
+	const [workspaceChoice, setWorkspaceChoice] = useState("");
+	const [customWorkspace, setCustomWorkspace] = useState("");
+	const [browseOpen, setBrowseOpen] = useState(false);
+	const [mention, setMention] = useState<MentionState | undefined>(undefined);
+	const [slash, setSlash] = useState<SlashState | undefined>(undefined);
+	const pendingCaretRef = useRef<number | undefined>(undefined);
+	const mentionRequestRef = useRef(0);
+	const mentionTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 	const textareaRef = useRef<HTMLTextAreaElement>(null);
 	/** Session whose provider/model/reasoning is currently reflected by the dropdowns. */
 	const syncedSessionRef = useRef<string | undefined>(undefined);
@@ -64,20 +102,79 @@ export function Composer() {
 	const machineOnline = machine?.online ?? false;
 	const catalogStatus = catalog?.status ?? "idle";
 
+	// Workspace for a new session: a configured workspace or a validated custom path.
+	const workspaces = machine?.workspaces ?? [];
+	const workspaceSelectValue =
+		workspaceChoice.length > 0 ? workspaceChoice : (workspaces[0] ?? CUSTOM_WORKSPACE);
+	const isCustomWorkspace = workspaceSelectValue === CUSTOM_WORKSPACE;
+	const activeWorkspaceRoot = activeSession?.workspaceRoot;
+	const selectedWorkspaceRoot = isCustomWorkspace
+		? customWorkspace.trim().length > 0
+			? customWorkspace.trim()
+			: undefined
+		: workspaceSelectValue;
+	/** Workspace the `@` and `/` completions operate on (active session's, else the picker's). */
+	const scopeWorkspaceRoot = activeWorkspaceRoot ?? selectedWorkspaceRoot;
+	const workspaceReady = !isCustomWorkspace || customWorkspace.trim().length > 0;
+	const workspaceCommandState = useAppStore((state) =>
+		state.selectedMachineId !== undefined
+			? state.commandsByMachineWorkspace[
+					workspaceCommandsKey(state.selectedMachineId, scopeWorkspaceRoot)
+				]
+			: undefined,
+	);
+	const workspaceCommands = workspaceCommandState?.commands ?? EMPTY_COMMANDS;
+	const slashCompletions = useMemo<SlashCompletion[]>(
+		() => [
+			...BUILTIN_SLASH_COMPLETIONS,
+			...workspaceCommands.map((command) => ({
+				name: command.name,
+				kind: command.kind,
+				...(command.description !== undefined ? { description: command.description } : {}),
+			})),
+		],
+		[workspaceCommands],
+	);
+
 	// Focus the textarea after "New session".
 	useEffect(() => {
 		if (composerFocusNonce === 0) return;
 		textareaRef.current?.focus();
 	}, [composerFocusNonce]);
 
-	// Reset provider/model selections when switching machines.
+	// Restore the caret after a completion is applied and the prompt state updates.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: prompt re-runs the effect after the state update.
+	useEffect(() => {
+		const caret = pendingCaretRef.current;
+		if (caret === undefined) return;
+		pendingCaretRef.current = undefined;
+		const node = textareaRef.current;
+		if (!node) return;
+		node.focus();
+		node.setSelectionRange(caret, caret);
+	}, [prompt]);
+
+	// Reset provider/model/workspace selections when switching machines.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: selectedMachineId is the reset trigger.
 	useEffect(() => {
 		setProviderId("");
 		setModelId("");
 		setModels([]);
 		syncedSessionRef.current = undefined;
+		setWorkspaceChoice("");
+		setCustomWorkspace("");
+		setBrowseOpen(false);
+		setMention(undefined);
+		setSlash(undefined);
 	}, [selectedMachineId]);
+
+	// Clear a pending mention fetch when the composer unmounts.
+	useEffect(
+		() => () => {
+			if (mentionTimerRef.current !== undefined) clearTimeout(mentionTimerRef.current);
+		},
+		[],
+	);
 
 	// Load the provider catalog once the machine is online.
 	useEffect(() => {
@@ -161,6 +258,127 @@ export function Composer() {
 		node.style.height = `${Math.min(node.scrollHeight, 220)}px`;
 	}, [prompt]);
 
+	/**
+	 * Recomputes the active `@` mention / `/` command token for the caret position. Mentions
+	 * fetch matching workspace files (debounced); commands filter the built-in + workspace
+	 * palette and lazily load the workspace's skills/workflows.
+	 */
+	const updateCompletions = useCallback(
+		(value: string, caret: number) => {
+			if (streaming || !machineOnline || selectedMachineId === undefined) {
+				setMention(undefined);
+				setSlash(undefined);
+				return;
+			}
+			const slashToken = findSlashQuery(value, caret);
+			if (slashToken !== undefined) {
+				setMention(undefined);
+				const items = filterSlashCompletions(slashToken.query, slashCompletions);
+				setSlash((previous) => {
+					const keepSelection =
+						previous !== undefined &&
+						previous.token.start === slashToken.start &&
+						previous.token.query === slashToken.query;
+					return {
+						token: slashToken,
+						items,
+						index: keepSelection ? Math.min(previous.index, Math.max(items.length - 1, 0)) : 0,
+					};
+				});
+				void loadWorkspaceCommands(selectedMachineId, scopeWorkspaceRoot);
+				return;
+			}
+			setSlash(undefined);
+			const mentionToken = findMentionQuery(value, caret);
+			if (mentionToken === undefined) {
+				setMention(undefined);
+				return;
+			}
+			setMention((previous) => {
+				const keepResults =
+					previous !== undefined &&
+					previous.token.start === mentionToken.start &&
+					previous.token.query === mentionToken.query;
+				return {
+					token: mentionToken,
+					items: keepResults && previous !== undefined ? previous.items : [],
+					index: keepResults && previous !== undefined ? previous.index : 0,
+					loading: true,
+				};
+			});
+			if (mentionTimerRef.current !== undefined) clearTimeout(mentionTimerRef.current);
+			mentionTimerRef.current = setTimeout(() => {
+				mentionTimerRef.current = undefined;
+				const seq = ++mentionRequestRef.current;
+				void searchWorkspaceFiles(selectedMachineId, scopeWorkspaceRoot, mentionToken.query)
+					.then((files) => {
+						if (seq !== mentionRequestRef.current) return;
+						setMention((previous) => {
+							if (
+								previous === undefined ||
+								previous.token.start !== mentionToken.start ||
+								previous.token.query !== mentionToken.query
+							) {
+								return previous;
+							}
+							return { token: mentionToken, items: files, index: 0, loading: false };
+						});
+					})
+					.catch(() => {
+						if (seq !== mentionRequestRef.current) return;
+						setMention((previous) => {
+							if (
+								previous === undefined ||
+								previous.token.start !== mentionToken.start ||
+								previous.token.query !== mentionToken.query
+							) {
+								return previous;
+							}
+							return { ...previous, items: [], loading: false };
+						});
+					});
+			}, MENTION_DEBOUNCE_MS);
+		},
+		[
+			streaming,
+			machineOnline,
+			selectedMachineId,
+			slashCompletions,
+			loadWorkspaceCommands,
+			searchWorkspaceFiles,
+			scopeWorkspaceRoot,
+		],
+	);
+
+	// Apply a completion chosen from the popup (click or Enter/Tab).
+	const applyMentionAt = (file: string | undefined): void => {
+		if (file === undefined || mention === undefined) return;
+		const result = applyCompletion(prompt, mention.token, `@${file}`);
+		pendingCaretRef.current = result.caret;
+		setPrompt(result.text);
+		setMention(undefined);
+		setSlash(undefined);
+	};
+
+	const applySlashAt = (item: SlashCompletion | undefined): void => {
+		if (item === undefined || slash === undefined) return;
+		const result = applyCompletion(prompt, slash.token, `/${item.name}`);
+		pendingCaretRef.current = result.caret;
+		setPrompt(result.text);
+		if (item.name === "plan" || item.name === "deep-planning") setMode("plan");
+		if (item.name === "act") setMode("act");
+		setSlash(undefined);
+		setMention(undefined);
+	};
+
+	const applyActiveCompletion = (): void => {
+		if (slash !== undefined) {
+			applySlashAt(slash.items[slash.index]);
+			return;
+		}
+		if (mention !== undefined) applyMentionAt(mention.items[mention.index]);
+	};
+
 	const usableProviders = (catalog?.providers ?? []).filter(
 		(provider) => provider.configured !== false,
 	);
@@ -182,6 +400,7 @@ export function Composer() {
 		prompt.trim().length > 0 &&
 		selectedMachineId !== undefined &&
 		machineOnline &&
+		workspaceReady &&
 		providerId.length > 0 &&
 		modelId.length > 0 &&
 		usableProviders.length > 0 &&
@@ -219,11 +438,13 @@ export function Composer() {
 			await send(mode, prompt, {
 				providerId,
 				modelId,
-				...(machine?.workspaces[0] !== undefined ? { workspaceRoot: machine.workspaces[0] } : {}),
+				...(scopeWorkspaceRoot !== undefined ? { workspaceRoot: scopeWorkspaceRoot } : {}),
 				autoApproveTools,
 				reasonLevel,
 			});
 			setPrompt("");
+			setMention(undefined);
+			setSlash(undefined);
 		} catch {
 			// Send failures are surfaced through `chat.lastError` (banner above the composer).
 		} finally {
@@ -232,6 +453,44 @@ export function Composer() {
 	};
 
 	const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+		if (mention !== undefined || slash !== undefined) {
+			const mentionCount = mention?.items.length ?? 0;
+			const slashCount = slash?.items.length ?? 0;
+			const count = mention !== undefined ? mentionCount : slashCount;
+			if (event.key === "ArrowDown" && count > 0) {
+				event.preventDefault();
+				if (mention !== undefined) {
+					setMention({ ...mention, index: (mention.index + 1) % count });
+				} else if (slash !== undefined) {
+					setSlash({ ...slash, index: (slash.index + 1) % count });
+				}
+				return;
+			}
+			if (event.key === "ArrowUp" && count > 0) {
+				event.preventDefault();
+				if (mention !== undefined) {
+					setMention({ ...mention, index: (mention.index - 1 + count) % count });
+				} else if (slash !== undefined) {
+					setSlash({ ...slash, index: (slash.index - 1 + count) % count });
+				}
+				return;
+			}
+			if (
+				(event.key === "Enter" || event.key === "Tab") &&
+				count > 0 &&
+				!event.nativeEvent.isComposing
+			) {
+				event.preventDefault();
+				applyActiveCompletion();
+				return;
+			}
+			if (event.key === "Escape") {
+				event.preventDefault();
+				setMention(undefined);
+				setSlash(undefined);
+				return;
+			}
+		}
 		if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
 			event.preventDefault();
 			void submit();
@@ -293,6 +552,56 @@ export function Composer() {
 							</button>
 						))}
 					</div>
+
+					{activeSession !== undefined ? (
+						activeWorkspaceRoot !== undefined && (
+							<span
+								title={`Workspace: ${activeWorkspaceRoot}`}
+								className="inline-flex max-w-44 items-center gap-1 rounded-md border border-slate-800 bg-slate-950 px-2 py-1 text-xs text-slate-400"
+							>
+								<span aria-hidden="true">📁</span>
+								<span className="truncate font-mono">{pathBasename(activeWorkspaceRoot)}</span>
+							</span>
+						)
+					) : (
+						<>
+							<select
+								aria-label="Workspace"
+								value={workspaceSelectValue}
+								onChange={(event) => setWorkspaceChoice(event.target.value)}
+								disabled={streaming}
+								className={SELECT_CLASS}
+							>
+								{workspaces.map((workspace) => (
+									<option key={workspace} value={workspace} title={workspace}>
+										{pathBasename(workspace) || workspace}
+									</option>
+								))}
+								<option value={CUSTOM_WORKSPACE}>Custom path…</option>
+							</select>
+							{isCustomWorkspace && (
+								<span className="inline-flex items-center gap-1">
+									<input
+										aria-label="Custom workspace path"
+										value={customWorkspace}
+										onChange={(event) => setCustomWorkspace(event.target.value)}
+										disabled={streaming}
+										placeholder="/path/on/machine"
+										className="w-56 rounded-md border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-sky-500 disabled:opacity-50"
+									/>
+									<button
+										type="button"
+										onClick={() => setBrowseOpen(true)}
+										disabled={streaming || !machineOnline || selectedMachineId === undefined}
+										title="Browse folders on the machine"
+										className="rounded-md border border-slate-700 px-2 py-1 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
+									>
+										Browse…
+									</button>
+								</span>
+							)}
+						</>
+					)}
 
 					<select
 						aria-label="Provider"
@@ -365,53 +674,171 @@ export function Composer() {
 					)}
 				</div>
 
-				<div className="flex items-end gap-2">
-					<textarea
-						ref={textareaRef}
-						value={prompt}
-						onChange={(event) => setPrompt(event.target.value)}
-						onKeyDown={onKeyDown}
-						disabled={streaming || !machineOnline}
-						rows={1}
-						placeholder={
-							streaming
-								? "Streaming…"
-								: machineOnline
-									? "Message Cline… (Enter to send, Shift+Enter for a new line)"
-									: "Machine offline"
-						}
-						className="max-h-[220px] min-h-[42px] flex-1 resize-none rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:border-sky-500 focus:ring-2 focus:ring-sky-500/30 disabled:opacity-60"
-					/>
-					{streaming ? (
-						<div className="flex shrink-0 flex-col items-stretch gap-1">
-							<button
-								type="button"
-								onClick={() => void abort()}
-								className="rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-red-500"
-							>
-								Abort
-							</button>
-							{activeSessionId !== undefined && (
-								<button
-									type="button"
-									onClick={() => void stopSession()}
-									className="rounded-lg border border-slate-700 px-2 py-1 text-[11px] font-medium text-slate-300 hover:bg-slate-800 hover:text-slate-100"
-								>
-									Stop session
-								</button>
+				<div className="relative">
+					{mention !== undefined && (
+						<div
+							role="listbox"
+							aria-label="File suggestions"
+							className="absolute inset-x-0 bottom-full z-40 mb-2 overflow-hidden rounded-lg border border-slate-700 bg-slate-900 shadow-xl"
+						>
+							<div className="flex items-center justify-between border-b border-slate-800 px-3 py-1.5 text-[11px] text-slate-500">
+								<span>Workspace files</span>
+								{mention.loading && <span>Searching…</span>}
+							</div>
+							{mention.items.length === 0 ? (
+								<p className="px-3 py-2 text-xs text-slate-500">
+									{mention.loading
+										? "Searching…"
+										: mention.token.query.length > 0
+											? `No files match “${mention.token.query}”.`
+											: "No files in this workspace."}
+								</p>
+							) : (
+								<div className="max-h-64 overflow-y-auto py-1">
+									{mention.items.map((file, index) => (
+										<button
+											key={file}
+											type="button"
+											role="option"
+											aria-selected={index === mention.index}
+											onMouseDown={(event) => {
+												event.preventDefault();
+												applyMentionAt(file);
+											}}
+											className={`block w-full truncate px-3 py-1 text-left font-mono text-xs ${
+												index === mention.index
+													? "bg-sky-900/60 text-sky-200"
+													: "text-slate-300 hover:bg-slate-800"
+											}`}
+										>
+											{file}
+										</button>
+									))}
+								</div>
 							)}
 						</div>
-					) : (
-						<button
-							type="button"
-							onClick={() => void submit()}
-							disabled={!canSend}
-							className="shrink-0 rounded-xl bg-sky-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
-						>
-							{submitting ? "Sending…" : "Send"}
-						</button>
 					)}
+					{slash !== undefined && (
+						<div
+							role="listbox"
+							aria-label="Command suggestions"
+							className="absolute inset-x-0 bottom-full z-40 mb-2 overflow-hidden rounded-lg border border-slate-700 bg-slate-900 shadow-xl"
+						>
+							<div className="border-b border-slate-800 px-3 py-1.5 text-[11px] text-slate-500">
+								Commands — Enter/Tab to insert
+							</div>
+							{slash.items.length === 0 ? (
+								<p className="px-3 py-2 text-xs text-slate-500">
+									No commands match “/{slash.token.query}”.
+								</p>
+							) : (
+								<div className="max-h-64 overflow-y-auto py-1">
+									{slash.items.map((item, index) => (
+										<button
+											key={`${item.kind}:${item.name}`}
+											type="button"
+											role="option"
+											aria-selected={index === slash.index}
+											onMouseDown={(event) => {
+												event.preventDefault();
+												applySlashAt(item);
+											}}
+											className={`flex w-full items-baseline gap-2 px-3 py-1 text-left text-xs ${
+												index === slash.index
+													? "bg-sky-900/60 text-sky-200"
+													: "text-slate-300 hover:bg-slate-800"
+											}`}
+										>
+											<span className="shrink-0 font-mono">/{item.name}</span>
+											{item.kind !== "builtin" && (
+												<span className="shrink-0 rounded-full bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
+													{item.kind}
+												</span>
+											)}
+											{item.description !== undefined && (
+												<span className="min-w-0 flex-1 truncate text-slate-500">
+													{item.description}
+												</span>
+											)}
+										</button>
+									))}
+								</div>
+							)}
+						</div>
+					)}
+					<div className="flex items-end gap-2">
+						<textarea
+							ref={textareaRef}
+							value={prompt}
+							onChange={(event) => {
+								const value = event.target.value;
+								setPrompt(value);
+								updateCompletions(value, event.target.selectionStart ?? value.length);
+							}}
+							onSelect={(event) => {
+								const target = event.currentTarget;
+								updateCompletions(target.value, target.selectionStart ?? target.value.length);
+							}}
+							onBlur={() => {
+								setMention(undefined);
+								setSlash(undefined);
+							}}
+							onKeyDown={onKeyDown}
+							disabled={streaming || !machineOnline}
+							rows={1}
+							placeholder={
+								streaming
+									? "Streaming…"
+									: machineOnline
+										? "Message Cline… (@ files, / commands, Enter to send)"
+										: "Machine offline"
+							}
+							className="max-h-[220px] min-h-[42px] flex-1 resize-none rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:border-sky-500 focus:ring-2 focus:ring-sky-500/30 disabled:opacity-60"
+						/>
+						{streaming ? (
+							<div className="flex shrink-0 flex-col items-stretch gap-1">
+								<button
+									type="button"
+									onClick={() => void abort()}
+									className="rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-red-500"
+								>
+									Abort
+								</button>
+								{activeSessionId !== undefined && (
+									<button
+										type="button"
+										onClick={() => void stopSession()}
+										className="rounded-lg border border-slate-700 px-2 py-1 text-[11px] font-medium text-slate-300 hover:bg-slate-800 hover:text-slate-100"
+									>
+										Stop session
+									</button>
+								)}
+							</div>
+						) : (
+							<button
+								type="button"
+								onClick={() => void submit()}
+								disabled={!canSend}
+								className="shrink-0 rounded-xl bg-sky-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
+							>
+								{submitting ? "Sending…" : "Send"}
+							</button>
+						)}
+					</div>
 				</div>
+				{selectedMachineId !== undefined && (
+					<WorkspaceBrowserDialog
+						open={browseOpen}
+						machineId={selectedMachineId}
+						initialPath={customWorkspace.trim() || undefined}
+						onClose={() => setBrowseOpen(false)}
+						onSelect={(path) => {
+							setWorkspaceChoice(CUSTOM_WORKSPACE);
+							setCustomWorkspace(path);
+							setBrowseOpen(false);
+						}}
+					/>
+				)}
 			</div>
 		</div>
 	);

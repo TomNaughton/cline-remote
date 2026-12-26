@@ -43,8 +43,9 @@ export function buildSessionStartInput(
 ): ClineCoreStartInput {
 	const systemPrompt = params.systemPrompt ?? "";
 	const autoApproveTools = params.autoApproveTools === true;
+	const workspaceRoot = params.workspaceRoot ?? opts.workspaceRoot;
 	const config: StartConfig = {
-		workspaceRoot: opts.workspaceRoot,
+		workspaceRoot,
 		cwd: params.workspaceRoot ?? opts.cwd ?? opts.workspaceRoot,
 		providerId: params.providerId,
 		modelId: params.modelId,

@@ -13,6 +13,7 @@ import {
 	ClineCore,
 	CORE_BUILD_VERSION,
 	ensureDetachedHubServer,
+	getFileIndex,
 	getLocalProviderModels,
 	HubUIClient,
 	listLocalProviders,
@@ -36,6 +37,9 @@ import {
 	type SessionSummary,
 	type StartSessionParams,
 	type Usage,
+	type WorkspaceCommandsParams,
+	type WorkspaceCommandView,
+	type WorkspaceFilesParams,
 } from "@cline-remote/protocol";
 import { AGENT_EXIT } from "./connection.js";
 import { normalizeCoreSessionEvent } from "./event-normalizer.js";
@@ -55,7 +59,11 @@ import {
 	MISSION_LOG_INTERVAL_STEPS,
 	reasoningConfigFor,
 } from "./session-input.js";
+import { emptySlashCommandMessage, resolveSlashCommand } from "./slash-commands.js";
 import { mapHistoryToChatMessages } from "./transcript.js";
+import { resolveWorkspaceRoot } from "./workspace-access.js";
+import { listWorkspaceCommands as discoverWorkspaceCommands } from "./workspace-commands.js";
+import { filterWorkspaceFiles } from "./workspace-files.js";
 
 /** Raised when no local Cline Hub can be discovered or spawned (CLI exit code 5). */
 export class HubUnavailableError extends Error {
@@ -68,7 +76,13 @@ export class HubUnavailableError extends Error {
 }
 
 export interface ClineHubRuntimeOptions {
+	/** Primary workspace (used for hub discovery/spawn, default sessions, and adoption fallback). */
 	workspaceRoot: string;
+	/**
+	 * All workspaces this agent advertises (`--workspace` flags); defaults to `[workspaceRoot]`.
+	 * Sessions may target any of these, plus custom absolute directories validated at start.
+	 */
+	workspaces?: string[];
 	/** Assigned to `process.env.CLINE_DATA_DIR` **before** the hub daemon is ensured/spawned. */
 	dataDir?: string;
 	/** Attach to an existing hub instead of discovering/spawning one. */
@@ -447,6 +461,7 @@ export class ClineHubRuntime implements AgentRuntime {
 	private readonly opts: ClineHubRuntimeOptions;
 	private endpoint: HubEndpoint;
 	private readonly workspaceRoot: string;
+	private readonly workspaces: string[];
 	private readonly logger: AgentLogger;
 	private readonly listeners = new Set<(event: NormalizedSessionEvent) => void>();
 
@@ -467,8 +482,12 @@ export class ClineHubRuntime implements AgentRuntime {
 		this.opts = opts;
 		this.endpoint = endpoint;
 		this.workspaceRoot = opts.workspaceRoot;
+		this.workspaces =
+			opts.workspaces !== undefined && opts.workspaces.length > 0
+				? [...opts.workspaces]
+				: [opts.workspaceRoot];
 		this.logger = opts.logger;
-		this.info = { hubUrl: endpoint.url, healthy: true, workspaces: [opts.workspaceRoot] };
+		this.info = { hubUrl: endpoint.url, healthy: true, workspaces: [...this.workspaces] };
 	}
 
 	/** Resolves the hub endpoint and attaches a `ClineHubRuntime`. */
@@ -567,7 +586,7 @@ export class ClineHubRuntime implements AgentRuntime {
 			hubUrl: url,
 			coreVersion: CORE_BUILD_VERSION,
 			healthy: true,
-			workspaces: [workspaceRoot],
+			workspaces: [...this.workspaces],
 		};
 		this.logger.info("attached to Cline hub", {
 			hubUrl: url,
@@ -726,8 +745,21 @@ export class ClineHubRuntime implements AgentRuntime {
 		ctx: { notify: (text: string) => void },
 	): Promise<{ sessionId: string }> {
 		const cline = this.requireCline();
-		const input = buildSessionStartInput(params, {
-			workspaceRoot: this.workspaceRoot,
+		const workspaceRoot = await resolveWorkspaceRoot(params.workspaceRoot, {
+			configured: this.workspaces,
+		});
+		const resolved = resolveSlashCommand({ prompt: params.prompt, mode: params.mode });
+		if (resolved.command !== undefined && resolved.prompt.trim().length === 0) {
+			throw new ProtocolError("invalid_params", emptySlashCommandMessage(resolved.command));
+		}
+		const startParams: StartSessionParams = {
+			...params,
+			prompt: resolved.prompt,
+			mode: resolved.mode,
+			workspaceRoot,
+		};
+		const input = buildSessionStartInput(startParams, {
+			workspaceRoot,
 			teamName: "cline-remote",
 		});
 		let sessionId: string;
@@ -742,8 +774,8 @@ export class ClineHubRuntime implements AgentRuntime {
 		// The initial turn runs in the background; its events stream through `subscribe`.
 		void this.sendTurn(cline, {
 			sessionId,
-			prompt: params.prompt,
-			mode: params.mode,
+			prompt: startParams.prompt,
+			mode: startParams.mode,
 		}).catch(() => {
 			// `sendTurn` already emitted a `turn.error` event for subscribers.
 		});
@@ -752,15 +784,22 @@ export class ClineHubRuntime implements AgentRuntime {
 
 	async sendMessage(params: SendParams): Promise<void> {
 		const cline = this.requireCline();
-		const overrides = connectionOverridesOf(params);
+		const resolved = resolveSlashCommand({ prompt: params.prompt, mode: params.mode });
+		if (resolved.command !== undefined && resolved.prompt.trim().length === 0) {
+			const error = new ProtocolError("invalid_params", emptySlashCommandMessage(resolved.command));
+			this.emitTurnError(params.sessionId, error, "slash command without a message");
+			throw error;
+		}
+		const effective: SendParams = { ...params, prompt: resolved.prompt, mode: resolved.mode };
+		const overrides = connectionOverridesOf(effective);
 		if (overrides !== undefined) {
-			await this.applyConnectionOverrides(cline, params.sessionId, overrides);
+			await this.applyConnectionOverrides(cline, effective.sessionId, overrides);
 		}
 		try {
-			await cline.send(sendInputOf(params));
+			await cline.send(sendInputOf(effective));
 		} catch (error) {
 			if (!isHubSessionNotFound(error)) {
-				this.emitTurnError(params.sessionId, error, "turn failed");
+				this.emitTurnError(effective.sessionId, error, "turn failed");
 				throw error;
 			}
 			// The hub does not host this session (e.g. it is owned by the VS Code extension's
@@ -768,33 +807,33 @@ export class ClineHubRuntime implements AgentRuntime {
 			// transcript — and retry the send so the web can drive it.
 			try {
 				await this.adoptSession(cline, {
-					sessionId: params.sessionId,
-					...(params.providerId !== undefined ? { providerId: params.providerId } : {}),
-					...(params.modelId !== undefined ? { modelId: params.modelId } : {}),
-					...(params.reasonLevel !== undefined ? { reasonLevel: params.reasonLevel } : {}),
-					mode: params.mode,
+					sessionId: effective.sessionId,
+					...(effective.providerId !== undefined ? { providerId: effective.providerId } : {}),
+					...(effective.modelId !== undefined ? { modelId: effective.modelId } : {}),
+					...(effective.reasonLevel !== undefined ? { reasonLevel: effective.reasonLevel } : {}),
+					mode: effective.mode,
 				});
 			} catch (adoptError) {
-				this.emitTurnError(params.sessionId, adoptError, "failed to adopt session");
+				this.emitTurnError(effective.sessionId, adoptError, "failed to adopt session");
 				throw adoptError;
 			}
 			try {
-				await cline.send(sendInputOf(params));
+				await cline.send(sendInputOf(effective));
 			} catch (retryError) {
-				this.emitTurnError(params.sessionId, retryError, "turn failed after adopting session");
+				this.emitTurnError(effective.sessionId, retryError, "turn failed after adopting session");
 				throw retryError;
 			}
 		}
-		this.hubManagedSessions.add(params.sessionId);
-		if (params.reasonLevel !== undefined) {
-			await this.updateSessionMetadata(params.sessionId, { reasonLevel: params.reasonLevel }).catch(
-				(error) => {
-					this.logger.debug("failed to persist reasonLevel on session metadata", {
-						sessionId: params.sessionId,
-						err: messageOf(error),
-					});
-				},
-			);
+		this.hubManagedSessions.add(effective.sessionId);
+		if (effective.reasonLevel !== undefined) {
+			await this.updateSessionMetadata(effective.sessionId, {
+				reasonLevel: effective.reasonLevel,
+			}).catch((error) => {
+				this.logger.debug("failed to persist reasonLevel on session metadata", {
+					sessionId: effective.sessionId,
+					err: messageOf(error),
+				});
+			});
 		}
 	}
 
@@ -1062,6 +1101,32 @@ export class ClineHubRuntime implements AgentRuntime {
 		const config = settings.getProviderConfig(providerId);
 		const { models } = await getLocalProviderModels(providerId, config);
 		return models.map(mapProviderModel);
+	}
+
+	async listWorkspaceFiles(params: WorkspaceFilesParams): Promise<string[]> {
+		const workspaceRoot = await resolveWorkspaceRoot(params.workspaceRoot, {
+			configured: this.workspaces,
+		});
+		let files: Set<string>;
+		try {
+			// Cline's own file index (`rg --files --hidden` with a walk fallback, 15 s cache) so
+			// `@` suggestions match exactly the files Core will resolve mentions against.
+			files = await getFileIndex(workspaceRoot);
+		} catch (error) {
+			this.logger.debug("failed to index workspace files", {
+				workspaceRoot,
+				err: messageOf(error),
+			});
+			return [];
+		}
+		return filterWorkspaceFiles(files, params.query, params.limit);
+	}
+
+	async listWorkspaceCommands(params: WorkspaceCommandsParams): Promise<WorkspaceCommandView[]> {
+		const workspaceRoot = await resolveWorkspaceRoot(params.workspaceRoot, {
+			configured: this.workspaces,
+		});
+		return discoverWorkspaceCommands(workspaceRoot);
 	}
 
 	setApprovalHandler(handler: (request: ToolApprovalRequest) => Promise<ToolApprovalResult>): void {

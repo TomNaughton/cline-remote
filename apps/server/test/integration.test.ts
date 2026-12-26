@@ -443,6 +443,36 @@ describe("integration: browser relay end-to-end", () => {
 
 		expect(auditActions(srv, machineId)).toContain("machine.replaced");
 	});
+
+	it("forwards workspace discovery RPCs (files, commands, dirs) to the agent", async () => {
+		const { browser, machineId } = await setup();
+
+		const filesReply = await command(browser, machineId, "workspace.files", {
+			workspaceRoot: "/repo",
+			query: "src",
+			limit: 10,
+		});
+		expect(expectOkReply(filesReply)).toEqual({ files: ["src/app.ts", "src/index.ts"] });
+
+		const commandsReply = await command(browser, machineId, "workspace.commands", {});
+		expect(expectOkReply(commandsReply)).toEqual({
+			commands: [{ name: "release-notes", kind: "workflow", description: "Draft release notes" }],
+		});
+
+		const dirsReply = await command(browser, machineId, "workspace.dirs", { path: "/repo" });
+		const dirs = expectOkReply(dirsReply);
+		expect(dirs.path).toBe("/repo");
+		expect(dirs.parent).toBe("/");
+		expect(dirs.entries).toEqual([
+			{ name: "docs", path: "/repo/docs" },
+			{ name: "src", path: "/repo/src" },
+		]);
+
+		// The agent's validation error for a missing directory round-trips through the relay.
+		const missingReply = await command(browser, machineId, "workspace.dirs", { path: "/nope" });
+		expect(missingReply.ok).toBe(false);
+		if (!missingReply.ok) expect(missingReply.error.code).toBe("invalid_params");
+	});
 });
 
 async function waitUntil(check: () => boolean, timeoutMs = 3000): Promise<void> {

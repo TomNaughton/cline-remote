@@ -8,6 +8,9 @@ import type {
 	SendParams,
 	SessionSummary,
 	StartSessionParams,
+	WorkspaceCommandsParams,
+	WorkspaceCommandView,
+	WorkspaceFilesParams,
 } from "@cline-remote/protocol";
 import type { AgentRuntime, AgentRuntimeInfo, NormalizedSessionEvent } from "../runtime.js";
 
@@ -21,6 +24,10 @@ export interface FakeRuntimeOptions {
 	models?: Record<string, ProviderModelView[]>;
 	lastUsed?: { providerId?: string; modelId?: string };
 	defaults?: ProviderCatalogDefaults;
+	/** Canned workspace file list served by `listWorkspaceFiles` (`workspace.files`). */
+	workspaceFiles?: string[];
+	/** Canned runtime slash commands served by `listWorkspaceCommands` (`workspace.commands`). */
+	workspaceCommands?: WorkspaceCommandView[];
 }
 
 /**
@@ -36,6 +43,8 @@ export class FakeRuntime implements AgentRuntime {
 	models: Record<string, ProviderModelView[]>;
 	lastUsed?: { providerId?: string; modelId?: string };
 	defaults?: ProviderCatalogDefaults;
+	workspaceFiles: string[];
+	workspaceCommands: WorkspaceCommandView[];
 	readonly calls: FakeRuntimeCall[] = [];
 	readonly metadata: Record<string, Record<string, unknown>> = {};
 	notifications: string[] = [];
@@ -63,6 +72,8 @@ export class FakeRuntime implements AgentRuntime {
 		this.models = { ...(options.models ?? {}) };
 		this.lastUsed = options.lastUsed;
 		this.defaults = options.defaults;
+		this.workspaceFiles = [...(options.workspaceFiles ?? [])];
+		this.workspaceCommands = [...(options.workspaceCommands ?? [])];
 	}
 
 	private record(method: string, ...args: unknown[]): void {
@@ -194,6 +205,20 @@ export class FakeRuntime implements AgentRuntime {
 	async providerModels(providerId: string): Promise<ProviderModelView[]> {
 		this.record("providerModels", providerId);
 		return this.models[providerId] ?? [];
+	}
+
+	async listWorkspaceFiles(params: WorkspaceFilesParams): Promise<string[]> {
+		this.record("listWorkspaceFiles", params);
+		const query = (params.query ?? "").trim().toLowerCase();
+		const limit = params.limit ?? 50;
+		return this.workspaceFiles
+			.filter((file) => query.length === 0 || file.toLowerCase().includes(query))
+			.slice(0, limit);
+	}
+
+	async listWorkspaceCommands(params: WorkspaceCommandsParams): Promise<WorkspaceCommandView[]> {
+		this.record("listWorkspaceCommands", params);
+		return this.workspaceCommands;
 	}
 
 	setApprovalHandler(handler: (request: ToolApprovalRequest) => Promise<ToolApprovalResult>): void {

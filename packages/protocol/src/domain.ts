@@ -124,3 +124,59 @@ export const HubStatusSchema = z.object({
 	error: z.string().optional(),
 });
 export type HubStatus = z.infer<typeof HubStatusSchema>;
+
+/** Params for `workspace.files`: workspace file listing for `@` mention autocomplete. */
+export const WorkspaceFilesParamsSchema = z.object({
+	/** Session workspace to search; defaults to the agent's primary workspace. */
+	workspaceRoot: z.string().optional(),
+	/** Case-insensitive filter applied to workspace-relative paths. */
+	query: z.string().max(500).optional(),
+	limit: z.number().int().min(1).max(200).optional(),
+});
+export type WorkspaceFilesParams = z.infer<typeof WorkspaceFilesParamsSchema>;
+
+/** A workspace runtime slash command (skill or workflow) discovered by the agent. */
+export const WorkspaceCommandViewSchema = z.object({
+	name: z.string(),
+	kind: z.enum(["skill", "workflow"]),
+	description: z.string().optional(),
+});
+export type WorkspaceCommandView = z.infer<typeof WorkspaceCommandViewSchema>;
+
+/** Params for `workspace.commands`: runtime slash commands available in a workspace. */
+export const WorkspaceCommandsParamsSchema = z.object({
+	workspaceRoot: z.string().optional(),
+});
+export type WorkspaceCommandsParams = z.infer<typeof WorkspaceCommandsParamsSchema>;
+
+/** Params for `workspace.dirs`: browse directories on the agent machine. */
+export const WorkspaceDirsParamsSchema = z.object({
+	/** Directory to list; defaults to the agent user's home directory. */
+	path: z.string().max(4096).optional(),
+});
+export type WorkspaceDirsParams = z.infer<typeof WorkspaceDirsParamsSchema>;
+
+export const WorkspaceDirEntrySchema = z.object({
+	name: z.string(),
+	path: z.string(),
+});
+export type WorkspaceDirEntry = z.infer<typeof WorkspaceDirEntrySchema>;
+
+export const WorkspaceDirShortcutSchema = z.object({
+	label: z.string(),
+	path: z.string(),
+});
+export type WorkspaceDirShortcut = z.infer<typeof WorkspaceDirShortcutSchema>;
+
+export const WorkspaceDirsResultSchema = z.object({
+	/** The listed directory (absolute path). */
+	path: z.string(),
+	/** Parent directory; omitted at the filesystem root. */
+	parent: z.string().optional(),
+	entries: z.array(WorkspaceDirEntrySchema),
+	/** Quick-jump locations: home, configured workspaces, Windows drives. */
+	shortcuts: z.array(WorkspaceDirShortcutSchema).optional(),
+	/** True when the directory has more subdirectories than the entry cap. */
+	truncated: z.boolean().optional(),
+});
+export type WorkspaceDirsResult = z.infer<typeof WorkspaceDirsResultSchema>;

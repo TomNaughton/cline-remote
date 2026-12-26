@@ -47,6 +47,8 @@ export interface FakeAgentOptions {
 	token: string;
 	name?: string;
 	workspace?: string;
+	/** All workspaces announced in `hello` (defaults to `[workspace]`). */
+	workspaces?: string[];
 	/** `approve`/`reject` auto-answer approvals; `slow` (default) waits for a browser response. */
 	script?: FakeScript;
 	log?: (direction: "→" | "←", payload: unknown) => void;
@@ -96,6 +98,35 @@ const FAKE_MODELS = [
 	{ id: "claude-haiku-4-5", name: "Claude Haiku 4.5", supportsReasoning: false },
 ];
 
+/** Canned workspace file listing served by `workspace.files`. */
+const FAKE_WORKSPACE_FILES = [
+	"README.md",
+	"package.json",
+	"docs/guide.md",
+	"src/app.ts",
+	"src/index.ts",
+];
+
+/** Canned runtime slash commands served by `workspace.commands`. */
+const FAKE_WORKSPACE_COMMANDS = [
+	{ name: "release-notes", kind: "workflow", description: "Draft release notes" },
+];
+
+const FAKE_HOME = "/home/fake";
+
+/** Canned directory tree served by `workspace.dirs` (POSIX-style paths). */
+const FAKE_DIR_TREE: Record<string, string[]> = {
+	"/": ["home", "repo"],
+	"/home": ["fake"],
+	"/home/fake": ["projects"],
+	"/home/fake/projects": ["demo"],
+	"/home/fake/projects/demo": ["src"],
+	"/home/fake/projects/demo/src": [],
+	"/repo": ["docs", "src"],
+	"/repo/docs": [],
+	"/repo/src": [],
+};
+
 /**
  * In-process fake agent speaking the real agent wire protocol: connects with a pairing token,
  * handshakes (`hello`/`welcome`) and answers RPCs with a scripted streaming + approval scenario.
@@ -110,6 +141,7 @@ export class FakeAgent {
 	private readonly log: (direction: "→" | "←", payload: unknown) => void;
 	private readonly name: string;
 	private readonly workspace: string;
+	private readonly workspaces: string[];
 	private readonly script: FakeScript;
 	private readonly stepDelayMs: number;
 	private readonly autoDecisionDelayMs: number;
@@ -124,7 +156,8 @@ export class FakeAgent {
 	constructor(options: FakeAgentOptions) {
 		this.log = options.log ?? (() => {});
 		this.name = options.name ?? "fake-agent";
-		this.workspace = options.workspace ?? process.cwd();
+		this.workspaces = options.workspaces ?? [options.workspace ?? process.cwd()];
+		this.workspace = this.workspaces[0] ?? process.cwd();
 		this.script = options.script ?? "slow";
 		this.stepDelayMs = options.stepDelayMs ?? (this.script === "slow" ? 150 : 0);
 		this.autoDecisionDelayMs = options.autoDecisionDelayMs ?? 400;
@@ -152,7 +185,7 @@ export class FakeAgent {
 				hostname: hostname(),
 				platform: process.platform,
 				arch: process.arch,
-				workspaces: [this.workspace],
+				workspaces: this.workspaces,
 				hub: { healthy: true, coreVersion: "0.2.3" },
 			});
 		});
@@ -345,6 +378,59 @@ export class FakeAgent {
 					approvals: [...this.approvalState.values()].map((state) => state.request),
 				});
 				return;
+			case "workspace.files": {
+				const query = String(typed.query ?? "")
+					.trim()
+					.toLowerCase();
+				const limit = typeof typed.limit === "number" ? typed.limit : 50;
+				const files = FAKE_WORKSPACE_FILES.filter(
+					(file) => query.length === 0 || file.toLowerCase().includes(query),
+				).slice(0, limit);
+				this.sendRpcResult(method, id, { files });
+				return;
+			}
+			case "workspace.commands":
+				this.sendRpcResult(method, id, { commands: FAKE_WORKSPACE_COMMANDS });
+				return;
+			case "workspace.dirs": {
+				const rawPath = typeof typed.path === "string" ? typed.path.trim() : "";
+				const target = rawPath.length > 0 ? rawPath : FAKE_HOME;
+				const normalized = target.length > 1 ? target.replace(/\/+$/, "") : target;
+				const children = FAKE_DIR_TREE[normalized];
+				if (children === undefined) {
+					this.sendRpcError(
+						id,
+						"invalid_params",
+						`Directory does not exist on this machine: ${normalized}`,
+					);
+					return;
+				}
+				const segments = normalized.split("/").filter((part) => part.length > 0);
+				let parent: string | undefined;
+				if (normalized !== "/") {
+					parent = segments.length > 1 ? `/${segments.slice(0, -1).join("/")}` : "/";
+				}
+				this.sendRpcResult(method, id, {
+					path: normalized,
+					...(parent !== undefined ? { parent } : {}),
+					entries: children.map((name) => ({
+						name,
+						path: `${normalized === "/" ? "" : normalized}/${name}`,
+					})),
+					shortcuts: [
+						{ label: "Home", path: FAKE_HOME },
+						...this.workspaces.map((workspace) => ({
+							label:
+								workspace
+									.split("/")
+									.filter((part) => part.length > 0)
+									.at(-1) ?? workspace,
+							path: workspace,
+						})),
+					],
+				});
+				return;
+			}
 			default:
 				this.sendRpcError(id, "unknown_method", `fake-agent does not implement ${String(method)}`);
 				return;
@@ -529,7 +615,7 @@ function runCli(): void {
 			server: { type: "string" },
 			token: { type: "string" },
 			name: { type: "string" },
-			workspace: { type: "string" },
+			workspace: { type: "string", multiple: true },
 			script: { type: "string" },
 		},
 	});
@@ -540,7 +626,7 @@ function runCli(): void {
 		console.error(
 			"Missing --server/--token (or CLINE_REMOTE_SERVER/CLINE_REMOTE_TOKEN).\n" +
 				"Usage: tsx scripts/fake-agent.ts --server http://localhost:8080 --token crp_... " +
-				"[--name fake-agent] [--workspace /path] [--script approve|reject|slow]",
+				"[--name fake-agent] [--workspace /path ...] [--script approve|reject|slow]",
 		);
 		process.exit(1);
 	}
@@ -553,11 +639,17 @@ function runCli(): void {
 		console.log(`[fake-agent ${new Date().toISOString()}] ${direction} ${text}`);
 	};
 
+	const cliWorkspaces = Array.isArray(values.workspace) ? values.workspace : [];
+	const envWorkspace = process.env.CLINE_REMOTE_WORKSPACE;
+	const workspaces =
+		cliWorkspaces.length > 0 ? cliWorkspaces : envWorkspace ? [envWorkspace] : [process.cwd()];
+
 	const agent = new FakeAgent({
 		serverUrl,
 		token,
 		name: values.name ?? process.env.CLINE_REMOTE_NAME ?? "fake-agent",
-		workspace: values.workspace ?? process.env.CLINE_REMOTE_WORKSPACE ?? process.cwd(),
+		workspace: workspaces[0],
+		workspaces,
 		script,
 		log: format,
 	});

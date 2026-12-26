@@ -45,6 +45,19 @@ const coreMock = vi.hoisted(() => {
 	let lastUsedProviderSettings: { provider: string; model?: string } | undefined;
 	let providerConfig: unknown;
 	const providerSettingsById: Record<string, unknown> = {};
+	const getFileIndex = vi.fn(async (_cwd: string): Promise<Set<string>> => new Set<string>());
+	let runtimeCommands: Array<{
+		id: string;
+		name: string;
+		instructions: string;
+		description?: string;
+		kind: "skill" | "workflow";
+	}> = [];
+	const createUserInstructionConfigService = vi.fn(() => ({
+		start: vi.fn(async () => undefined),
+		stop: vi.fn(),
+		listRuntimeCommands: vi.fn(() => runtimeCommands),
+	}));
 	return {
 		clineCoreCreate,
 		ensureDetachedHubServer,
@@ -56,6 +69,19 @@ const coreMock = vi.hoisted(() => {
 		listLocalProviders,
 		getLocalProviderModels,
 		normalizeHubWebSocketUrl,
+		getFileIndex,
+		createUserInstructionConfigService,
+		setRuntimeCommands: (
+			commands: Array<{
+				id: string;
+				name: string;
+				instructions: string;
+				description?: string;
+				kind: "skill" | "workflow";
+			}>,
+		) => {
+			runtimeCommands = commands;
+		},
 		uiClients,
 		providerSettings,
 		getLastUsedProviderSettings: () => lastUsedProviderSettings,
@@ -111,6 +137,8 @@ vi.mock("@cline/core", () => {
 		listLocalProviders: coreMock.listLocalProviders,
 		getLocalProviderModels: coreMock.getLocalProviderModels,
 		normalizeHubWebSocketUrl: coreMock.normalizeHubWebSocketUrl,
+		getFileIndex: coreMock.getFileIndex,
+		createUserInstructionConfigService: coreMock.createUserInstructionConfigService,
 	};
 });
 const silentLogger = createAgentLogger("error", () => {});
@@ -1101,5 +1129,187 @@ describe("ClineHubRuntime", () => {
 		});
 		expect(coreMock.uiClients).toHaveLength(2);
 		expect(runtime.info.hubUrl).toBe("ws://127.0.0.1:25463/hub");
+	});
+});
+
+describe("ClineHubRuntime workspaces, file index and slash commands", () => {
+	const tempDirs: string[] = [];
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		// Reset queued `*Once` implementations left behind by the outer describe's tests.
+		coreMock.clineCoreCreate.mockReset();
+		coreMock.getFileIndex.mockReset();
+		coreMock.getFileIndex.mockImplementation(async () => new Set<string>());
+		coreMock.setRuntimeCommands([]);
+	});
+
+	afterEach(() => {
+		for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+	});
+
+	it("advertises configured workspaces and starts sessions in the requested one", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness({
+			workspaceRoot: "/repo",
+			workspaces: ["/repo", "/other"],
+		});
+		expect(runtime.info.workspaces).toEqual(["/repo", "/other"]);
+
+		await runtime.startSession(
+			{
+				prompt: "fix it",
+				mode: "act",
+				providerId: "anthropic",
+				modelId: "m",
+				workspaceRoot: "/other",
+			},
+			{ notify: vi.fn() },
+		);
+		const input = firstArgOf(fakeCline.start);
+		expect(input.config).toMatchObject({ workspaceRoot: "/other", cwd: "/other" });
+	});
+
+	it("accepts a custom absolute workspace directory and rejects invalid ones", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness();
+		const customDir = mkdtempSync(join(tmpdir(), "cr-workspace-"));
+		tempDirs.push(customDir);
+
+		await runtime.startSession(
+			{
+				prompt: "hi",
+				mode: "act",
+				providerId: "anthropic",
+				modelId: "m",
+				workspaceRoot: customDir,
+			},
+			{ notify: vi.fn() },
+		);
+		expect(firstArgOf(fakeCline.start).config).toMatchObject({
+			workspaceRoot: customDir,
+			cwd: customDir,
+		});
+
+		const missing = join(customDir, "does-not-exist");
+		await expect(
+			runtime.startSession(
+				{
+					prompt: "hi",
+					mode: "act",
+					providerId: "anthropic",
+					modelId: "m",
+					workspaceRoot: missing,
+				},
+				{ notify: vi.fn() },
+			),
+		).rejects.toThrow(/does not exist on this machine/);
+		await expect(
+			runtime.startSession(
+				{
+					prompt: "hi",
+					mode: "act",
+					providerId: "anthropic",
+					modelId: "m",
+					workspaceRoot: "relative/dir",
+				},
+				{ notify: vi.fn() },
+			),
+		).rejects.toThrow(/must be absolute/);
+		expect(fakeCline.start).toHaveBeenCalledTimes(1);
+	});
+
+	it("lists workspace files ranked by query with whitespace paths excluded", async () => {
+		const { runtime } = await createRuntimeHarness();
+		coreMock.getFileIndex.mockResolvedValueOnce(
+			new Set(["src/app.ts", "src/index.ts", "docs/app-guide.md", "my file.txt", "README.md"]),
+		);
+		const files = await runtime.listWorkspaceFiles({ query: "app", limit: 10 });
+		expect(coreMock.getFileIndex).toHaveBeenCalledWith("/repo");
+		expect(files).toEqual(["docs/app-guide.md", "src/app.ts"]);
+	});
+
+	it("maps workspace runtime commands from the user instruction service", async () => {
+		const { runtime } = await createRuntimeHarness();
+		coreMock.setRuntimeCommands([
+			{
+				id: "release-notes",
+				name: "release-notes",
+				instructions: "x",
+				description: " Draft notes ",
+				kind: "workflow",
+			},
+			{ id: "deploy", name: "deploy", instructions: "y", kind: "skill" },
+		]);
+		const commands = await runtime.listWorkspaceCommands({});
+		expect(commands).toEqual([
+			{ name: "release-notes", kind: "workflow", description: "Draft notes" },
+			{ name: "deploy", kind: "skill" },
+		]);
+		coreMock.setRuntimeCommands([]);
+	});
+
+	it("resolves built-in slash commands for new and existing sessions", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness();
+
+		await runtime.startSession(
+			{
+				prompt: "/deep-planning migrate the settings page",
+				mode: "act",
+				providerId: "anthropic",
+				modelId: "m",
+			},
+			{ notify: vi.fn() },
+		);
+		const input = firstArgOf(fakeCline.start);
+		expect(input.config).toMatchObject({ mode: "plan", workspaceRoot: "/repo" });
+		expect(input.sessionMetadata).toMatchObject({ mode: "plan" });
+		await vi.waitFor(() => expect(fakeCline.send).toHaveBeenCalled());
+		const initialSend = fakeCline.send.mock.calls[0]?.[0] as Record<string, unknown>;
+		expect(initialSend.mode).toBe("plan");
+		expect(String(initialSend.prompt)).toContain("Deep planning mode.");
+		expect(String(initialSend.prompt)).toContain("migrate the settings page");
+
+		fakeCline.send.mockClear();
+		await runtime.sendMessage({
+			sessionId: "sess-1",
+			prompt: "/plan tighten the copy",
+			mode: "act",
+		});
+		expect(fakeCline.send).toHaveBeenCalledWith({
+			sessionId: "sess-1",
+			prompt: "tighten the copy",
+			mode: "plan",
+		});
+
+		// Unknown `/name` tokens pass through so workspace skills/workflows reach Cline as typed.
+		fakeCline.send.mockClear();
+		await runtime.sendMessage({ sessionId: "sess-1", prompt: "/release-notes v1.2", mode: "act" });
+		expect(fakeCline.send).toHaveBeenCalledWith({
+			sessionId: "sess-1",
+			prompt: "/release-notes v1.2",
+			mode: "act",
+		});
+	});
+
+	it("rejects built-in slash commands without a message", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness();
+		await expect(
+			runtime.startSession(
+				{ prompt: "/plan", mode: "act", providerId: "anthropic", modelId: "m" },
+				{ notify: vi.fn() },
+			),
+		).rejects.toThrow(/Add a message after \/plan/);
+		expect(fakeCline.start).not.toHaveBeenCalled();
+
+		const received: unknown[] = [];
+		runtime.subscribe((event) => received.push(event));
+		await expect(
+			runtime.sendMessage({ sessionId: "sess-1", prompt: "/act", mode: "plan" }),
+		).rejects.toThrow(/Add a message after \/act/);
+		expect(received).toEqual([
+			{
+				sessionId: "sess-1",
+				event: { type: "turn.error", message: expect.stringContaining("Add a message after /act") },
+			},
+		]);
 	});
 });

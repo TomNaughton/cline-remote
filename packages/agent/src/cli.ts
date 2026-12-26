@@ -13,7 +13,7 @@ Options:
   --server <url>              Relay URL, http(s):// or ws(s):// (env: CLINE_REMOTE_SERVER)
   --token <token>             Pairing token starting with crp_ (env: CLINE_REMOTE_TOKEN)
   --name <name>               Display name (env: CLINE_REMOTE_NAME, default: hostname)
-  --workspace <dir>           Workspace root (env: CLINE_REMOTE_WORKSPACE, default: cwd)
+  --workspace <dir>           Workspace root, repeatable to offer several (env: CLINE_REMOTE_WORKSPACE, default: cwd)
   --data-dir <dir>            Cline data dir, usually ~/.cline/data; sets CLINE_DATA_DIR (env: CLINE_DATA_DIR)
   --hub-url <url>             Attach to a specific Cline hub endpoint (requires --hub-token)
   --hub-token <token>         Auth token for --hub-url

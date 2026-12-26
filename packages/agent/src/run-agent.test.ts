@@ -1,5 +1,6 @@
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
+import path from "node:path";
 import {
 	type AgentHello,
 	type AgentRpcMethod,
@@ -161,11 +162,13 @@ function trackRelay(relay: TestRelay): TestRelay {
 }
 
 function buildConfig(server: string, overrides: Partial<AgentConfig> = {}): AgentConfig {
+	const workspaceRoot = tmpdir();
 	return {
 		server,
 		token: TOKEN,
 		name: "test-agent",
-		workspaceRoot: tmpdir(),
+		workspaces: [workspaceRoot],
+		workspaceRoot,
 		spawnHub: true,
 		approvalTimeoutMs: 5_000,
 		reconnect: { minMs: 50, maxMs: 200 },
@@ -196,6 +199,8 @@ async function setup(overrides: Partial<AgentConfig> = {}): Promise<Harness> {
 		providers: [{ id: "anthropic", name: "Anthropic", configured: true }],
 		models: { anthropic: [{ id: "m1", name: "Model 1" }] },
 		lastUsed: { providerId: "anthropic", modelId: "m1" },
+		workspaceFiles: ["README.md", "src/index.ts"],
+		workspaceCommands: [{ name: "release-notes", kind: "workflow", description: "Draft notes" }],
 	});
 	const controller = new AbortController();
 	const run = runAgent(buildConfig(relay.url, overrides), {
@@ -263,6 +268,16 @@ describe("runAgent", () => {
 		expect(expectOk(await relay.rpc("providers.models", { providerId: "anthropic" }))).toEqual({
 			models: [{ id: "m1", name: "Model 1" }],
 		});
+
+		expect(expectOk(await relay.rpc("workspace.files", { query: "src", limit: 10 }))).toEqual({
+			files: ["src/index.ts"],
+		});
+		expect(expectOk(await relay.rpc("workspace.commands", {}))).toEqual({
+			commands: [{ name: "release-notes", kind: "workflow", description: "Draft notes" }],
+		});
+		const dirs = expectOk(await relay.rpc("workspace.dirs", { path: tmpdir() }));
+		expect(dirs.path).toBe(path.resolve(tmpdir()));
+		expect(Array.isArray(dirs.entries)).toBe(true);
 
 		expect(
 			expectOk(

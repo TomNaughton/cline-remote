@@ -10,6 +10,8 @@ import type {
 	ServerToBrowserFrame,
 	SessionSummary,
 	StartSessionParams,
+	WorkspaceCommandView,
+	WorkspaceDirsResult,
 } from "@cline-remote/protocol";
 import { create } from "zustand";
 import { api, HttpError } from "../api/http";
@@ -56,6 +58,18 @@ export interface ProviderCatalogState {
 	error?: string;
 }
 
+/** Runtime slash commands (skills/workflows) for one machine + workspace. */
+export interface WorkspaceCommandsState {
+	status: "loading" | "loaded" | "error";
+	commands: WorkspaceCommandView[];
+	error?: string;
+}
+
+/** Cache key for {@link AppState.commandsByMachineWorkspace}. */
+export function workspaceCommandsKey(machineId: string, workspaceRoot: string | undefined): string {
+	return `${machineId}\u0000${workspaceRoot ?? ""}`;
+}
+
 export interface AppActions {
 	boot(): Promise<void>;
 	login(password: string): Promise<void>;
@@ -73,6 +87,19 @@ export interface AppActions {
 	respondApproval(approvalId: string, approved: boolean, reason?: string): Promise<void>;
 	loadCatalog(machineId: string, force?: boolean): Promise<void>;
 	loadModels(machineId: string, providerId: string): Promise<ProviderModelView[]>;
+	/** `@` mention autocomplete: workspace files filtered by `query`. */
+	searchWorkspaceFiles(
+		machineId: string,
+		workspaceRoot: string | undefined,
+		query: string,
+	): Promise<string[]>;
+	/** Folder picker: lists subdirectories of `path` on the agent machine. */
+	listWorkspaceDirs(machineId: string, path?: string): Promise<WorkspaceDirsResult>;
+	/** `/` command palette: workspace skills/workflows (cached per machine + workspace). */
+	loadWorkspaceCommands(
+		machineId: string,
+		workspaceRoot: string | undefined,
+	): Promise<WorkspaceCommandView[]>;
 	pushToast(level: ToastLevel, text: string): void;
 	dismissToast(id: string): void;
 	clearError(): void;
@@ -89,6 +116,7 @@ export interface AppState {
 	approvals: PendingApproval[];
 	toasts: Toast[];
 	catalogByMachine: Record<string, ProviderCatalogState>;
+	commandsByMachineWorkspace: Record<string, WorkspaceCommandsState>;
 	/** Incremented by `newSession()` so the composer can grab focus. */
 	composerFocusNonce: number;
 	actions: AppActions;
@@ -181,6 +209,7 @@ function resetToAnon(): void {
 		approvals: [],
 		toasts: [],
 		catalogByMachine: {},
+		commandsByMachineWorkspace: {},
 	});
 }
 
@@ -478,6 +507,50 @@ async function loadCatalogFor(machineId: string, force: boolean): Promise<void> 
 	}
 }
 
+async function loadWorkspaceCommandsFor(
+	machineId: string,
+	workspaceRoot: string | undefined,
+	force: boolean,
+): Promise<WorkspaceCommandView[]> {
+	const key = workspaceCommandsKey(machineId, workspaceRoot);
+	const existing = useAppStore.getState().commandsByMachineWorkspace[key];
+	if (
+		!force &&
+		existing !== undefined &&
+		(existing.status === "loading" || existing.status === "loaded")
+	) {
+		return existing.commands;
+	}
+	useAppStore.setState((state) => ({
+		commandsByMachineWorkspace: {
+			...state.commandsByMachineWorkspace,
+			[key]: { status: "loading", commands: existing?.commands ?? [] },
+		},
+	}));
+	try {
+		const result = await getSocket().command<{ commands: WorkspaceCommandView[] }>(
+			machineId,
+			"workspace.commands",
+			workspaceRoot !== undefined && workspaceRoot.length > 0 ? { workspaceRoot } : {},
+		);
+		useAppStore.setState((state) => ({
+			commandsByMachineWorkspace: {
+				...state.commandsByMachineWorkspace,
+				[key]: { status: "loaded", commands: result.commands },
+			},
+		}));
+		return result.commands;
+	} catch (error) {
+		useAppStore.setState((state) => ({
+			commandsByMachineWorkspace: {
+				...state.commandsByMachineWorkspace,
+				[key]: { status: "error", commands: [], error: toMessage(error) },
+			},
+		}));
+		return [];
+	}
+}
+
 async function connectAndLoad(): Promise<void> {
 	const socket = getSocket();
 	socket.connect();
@@ -512,6 +585,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
 	approvals: [],
 	toasts: [],
 	catalogByMachine: {},
+	commandsByMachineWorkspace: {},
 	composerFocusNonce: 0,
 	actions: {
 		boot: () => {
@@ -775,6 +849,23 @@ export const useAppStore = create<AppState>()((set, get) => ({
 			);
 			return result.models;
 		},
+
+		searchWorkspaceFiles: async (machineId, workspaceRoot, query) => {
+			const result = await getSocket().command<{ files: string[] }>(machineId, "workspace.files", {
+				...(workspaceRoot !== undefined && workspaceRoot.length > 0 ? { workspaceRoot } : {}),
+				query,
+				limit: 50,
+			});
+			return result.files;
+		},
+
+		listWorkspaceDirs: (machineId, path) =>
+			getSocket().command<WorkspaceDirsResult>(machineId, "workspace.dirs", {
+				...(path !== undefined && path.length > 0 ? { path } : {}),
+			}),
+
+		loadWorkspaceCommands: (machineId, workspaceRoot) =>
+			loadWorkspaceCommandsFor(machineId, workspaceRoot, false),
 
 		pushToast: (level, text) => addToast(level, text),
 

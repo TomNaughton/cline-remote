@@ -183,7 +183,7 @@ Options:
   --server <url>              Relay URL, http(s):// or ws(s):// (env: CLINE_REMOTE_SERVER)
   --token <token>             Pairing token starting with crp_ (env: CLINE_REMOTE_TOKEN)
   --name <name>               Display name (env: CLINE_REMOTE_NAME, default: hostname)
-  --workspace <dir>           Workspace root (env: CLINE_REMOTE_WORKSPACE, default: cwd)
+  --workspace <dir>           Workspace root, repeatable to offer several (env: CLINE_REMOTE_WORKSPACE, default: cwd)
   --data-dir <dir>            Cline data dir, usually ~/.cline/data; sets CLINE_DATA_DIR (env: CLINE_DATA_DIR)
   --hub-url <url>             Attach to a specific Cline hub endpoint (requires --hub-token)
   --hub-token <token>         Auth token for --hub-url
@@ -259,6 +259,35 @@ Register-ScheduledTask -TaskName "ClineRemoteAgent" -Action $action -Trigger $tr
 ```
 
 (Adjust the `node.exe` path with `(Get-Command node).Source` if Node is installed via nvm/volta.)
+
+---
+
+## Sessions: workspaces, `@` mentions and `/` commands
+
+### Choosing a session workspace
+
+The agent advertises the workspaces given with `--workspace` (repeatable; the first one is the default). For a new session the composer shows a **Workspace** picker with those workspaces plus a **Custom path…** entry:
+
+- pick a configured workspace, or
+- choose **Custom path…** and type an absolute directory on the agent machine — or pick it with the **Browse…** folder picker, which lists directories on the agent machine through the `workspace.dirs` RPC (directories only; Home / configured workspaces / Windows drive shortcuts included).
+
+The agent validates the path when the session starts (absolute, existing directory) and the session's `workspaceRoot`/`cwd` become that directory. Active sessions show their recorded workspace read-only. As before, a workspace must be on Cline's shared trust list (`~/.cline/data/settings/trusted-workspaces.json`) for tools to run in it.
+
+### `@` file references
+
+Type `@` in the composer to search the session workspace's files (Cline's own file index — `rg --files --hidden` with a walk fallback). Enter/Tab (or click) inserts `@path/to/file`. On send, Cline core resolves every whitespace-delimited `@path` token that matches a workspace file and attaches the file contents to the turn — the same behavior as the VS Code extension's file mentions. Paths containing whitespace are excluded from suggestions because Cline parses mentions as `@\S+`.
+
+### `/` commands
+
+Type `/` at the start of the message to open the command palette:
+
+| Command                 | What it does                                                                                                                                                                                                                               |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `/deep-planning <task>` | Sends the turn in **Plan** mode with a deep-planning preamble: investigate the codebase, ask clarifying questions, write `implementation_plan.md` to the workspace root, break the work into ordered steps — no code edits until approved. |
+| `/plan <task>`          | Sends this message in Plan mode.                                                                                                                                                                                                           |
+| `/act <task>`           | Sends this message in Act mode.                                                                                                                                                                                                            |
+
+Workspace **skills** and **workflows** (`.cline/skills`, `.clinerules/skills`, `.claude/skills`, `.agents/skills`, `~/.cline/skills`; workflows in `.cline/workflows`, `.clinerules/workflows`, `~/.cline/workflows`, …) are listed in the same palette as `/skill-name` / `/workflow-name` and pass through as typed — Cline's runtime expands them.
 
 ---
 
@@ -371,6 +400,8 @@ The containers run as uid 1000 (`node`). For the server, the named volume inheri
 
 - **VS Code extension (`claude-dev`) sessions are mirrored live, and taken over on demand.** The extension runs its own in-process controller (it never publishes Hub events), so the agent watches the shared Cline store (`fs.watch` on the sessions dir with a ~150 ms debounce, 1.5 s polling as fallback) and synthesizes `session.status`/`message.upsert` events — cards appear as the extension persists them, and the composer shows the session's recorded provider/model and configured reasoning (from `globalState.json`/`providers.json`). The extension persists each assistant message atomically when a model round-trip finishes, so **mirrored thinking blocks appear per round-trip** (with a "Cline is thinking…" indicator in between) rather than token-by-token. **Take over in Hub** (or sending a prompt) adopts the session into the Hub (seeded from its persisted transcript) so turns, approvals, abort/stop, provider/model/reasoning switches and **token-level reasoning streaming** then run through the Hub — while the extension is still open, both processes can write the same session, so prefer one driver at a time. Token-level thinking from turns VS Code itself runs would need a companion extension bridge (roadmap).
 - **Sessions created in a terminal keep prompting for approvals in that terminal.** The Hub routes approval requests to the client that owns the session. Sessions created from the web UI are owned by the agent, so their approvals arrive in the browser. The Hub daemon is shared with your CLI history, so terminal-created sessions appear in the session list.
+- **Custom workspaces and the folder picker are exposed to the logged-in admin.** Custom paths are validated as absolute existing directories, but any readable directory on the agent machine can be chosen; the folder picker lists directory names (never file names or contents) on that machine. Both are part of the same trust domain as running the agent itself — keep the web UI password strong.
+- **`/deep-planning` persists the expanded planning preamble** in the session transcript, so after a reload the user message shows the preamble instead of the typed `/deep-planning` token. `@` mentions cannot resolve paths containing spaces (Cline's mention parser matches `@\S+`).
 - **Single admin user.** One password, no accounts, roles, or per-user permissions.
 - **Deferred features:** provider settings editing/OAuth from the web, MCP server management, schedules/cron, chat connectors, checkpoints/diffs UI, file browser, push notifications.
 - **`cline-remote-agent` is not published to npm yet** (the package is `private`); build it from this repo or use the Docker `agent` target.

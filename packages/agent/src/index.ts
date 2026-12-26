@@ -9,12 +9,14 @@ import {
 import { ApprovalBroker } from "./approval-broker.js";
 import { type AgentConfig, readAgentVersion } from "./config.js";
 import { AgentConnectionClient, AgentConnectionError } from "./connection.js";
+import { listDirectories } from "./directory-browse.js";
 import { type AgentLogger, createAgentLogger } from "./logger.js";
 import type { AgentRuntime } from "./runtime.js";
 
 export * from "./approval-broker.js";
 export * from "./config.js";
 export * from "./connection.js";
+export * from "./directory-browse.js";
 export * from "./event-normalizer.js";
 export * from "./external-session-watcher.js";
 export type { ClineHubRuntimeOptions } from "./hub-runtime.js";
@@ -22,7 +24,10 @@ export * from "./logger.js";
 export * from "./provider-defaults.js";
 export * from "./runtime.js";
 export * from "./session-input.js";
+export * from "./slash-commands.js";
 export * from "./transcript.js";
+export * from "./workspace-access.js";
+export * from "./workspace-files.js";
 
 export interface RunAgentDeps {
 	/** Runtime factory override (tests / fake agent); defaults to `ClineHubRuntime`. */
@@ -44,6 +49,7 @@ async function createHubRuntime(config: AgentConfig, logger: AgentLogger): Promi
 	const { ClineHubRuntime } = await import("./hub-runtime.js");
 	return ClineHubRuntime.create({
 		workspaceRoot: config.workspaceRoot,
+		workspaces: config.workspaces,
 		dataDir: config.dataDir,
 		hubOverride: config.hubOverride,
 		spawnHub: config.spawnHub,
@@ -143,6 +149,20 @@ function createRpcHandler(
 			case "providers.models": {
 				const p = params as AgentRpcParams<"providers.models">;
 				return { models: await runtime.providerModels(p.providerId) };
+			}
+			case "workspace.files": {
+				const p = params as AgentRpcParams<"workspace.files">;
+				return { files: await runtime.listWorkspaceFiles(p) };
+			}
+			case "workspace.commands": {
+				const p = params as AgentRpcParams<"workspace.commands">;
+				return { commands: await runtime.listWorkspaceCommands(p) };
+			}
+			case "workspace.dirs": {
+				// Directory browsing is a plain filesystem operation on the agent machine (no hub
+				// dependency), so the shell answers it directly.
+				const p = params as AgentRpcParams<"workspace.dirs">;
+				return listDirectories(p.path, { workspaces: runtime.info.workspaces });
 			}
 			default:
 				throw new ProtocolError("unknown_method", `Unsupported RPC method: ${String(method)}`);

@@ -8,6 +8,9 @@ import type {
 	SendParams,
 	SessionSummary,
 	StartSessionParams,
+	WorkspaceCommandsParams,
+	WorkspaceCommandView,
+	WorkspaceFilesParams,
 } from "@cline-remote/protocol";
 
 /** A normalized chat event tagged with the session it belongs to (the `subscribe` payload). */
@@ -64,5 +67,9 @@ export interface AgentRuntime {
 		defaults?: ProviderCatalogDefaults;
 	}>;
 	providerModels(providerId: string): Promise<ProviderModelView[]>;
+	/** Workspace file listing for `@` mention autocomplete (relative POSIX paths, ranked). */
+	listWorkspaceFiles(params: WorkspaceFilesParams): Promise<string[]>;
+	/** Runtime slash commands (skills/workflows) configured for a workspace. */
+	listWorkspaceCommands(params: WorkspaceCommandsParams): Promise<WorkspaceCommandView[]>;
 	setApprovalHandler(handler: (request: ToolApprovalRequest) => Promise<ToolApprovalResult>): void;
 }

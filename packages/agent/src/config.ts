@@ -38,7 +38,13 @@ export interface AgentConfig {
 	token: string;
 	/** Display name; `--name` → `CLINE_REMOTE_NAME` → `os.hostname()`. */
 	name?: string;
-	/** Absolute, existing workspace directory (unless a hub override is configured). */
+	/**
+	 * All workspace directories this agent serves (`--workspace` may be repeated). The first one
+	 * is the primary workspace, kept in {@link workspaceRoot}. Custom workspaces can additionally
+	 * be selected per session from the web UI (validated as absolute existing directories).
+	 */
+	workspaces: string[];
+	/** Primary workspace directory (alias of `workspaces[0]`). */
 	workspaceRoot: string;
 	/**
 	 * Absolute Cline data dir (the directory holding `settings/`, `sessions/`, `db/` — usually
@@ -92,7 +98,7 @@ const PARSE_OPTIONS = {
 	server: { type: "string" },
 	token: { type: "string" },
 	name: { type: "string" },
-	workspace: { type: "string" },
+	workspace: { type: "string", multiple: true },
 	"data-dir": { type: "string" },
 	"hub-url": { type: "string" },
 	"hub-token": { type: "string" },
@@ -177,6 +183,18 @@ export function resolveAgentConfig(
 		const trimmed = raw.trim();
 		return trimmed.length > 0 ? trimmed : undefined;
 	};
+	/** Reads a repeatable string flag (`multiple: true`), dropping blank entries. */
+	const readFlagList = (name: string): string[] => {
+		const raw = values[name];
+		if (!Array.isArray(raw)) return [];
+		const list: string[] = [];
+		for (const item of raw) {
+			if (typeof item !== "string") continue;
+			const trimmed = item.trim();
+			if (trimmed.length > 0) list.push(trimmed);
+		}
+		return list;
+	};
 	const readBoolean = (name: string): boolean => values[name] === true;
 	const cwd = platform.cwd();
 	const isDirectory = platform.isDirectory ?? defaultIsDirectory;
@@ -197,8 +215,19 @@ export function resolveAgentConfig(
 
 	const name = readFlag("name") ?? readEnv(env, "CLINE_REMOTE_NAME") ?? platform.hostname();
 
-	const rawWorkspace = readFlag("workspace") ?? readEnv(env, "CLINE_REMOTE_WORKSPACE");
-	const workspaceRoot = path.resolve(cwd, rawWorkspace ?? "");
+	// Repeatable `--workspace` (first = primary); env/cwd are the single-workspace fallback.
+	const rawWorkspaces = readFlagList("workspace");
+	if (rawWorkspaces.length === 0) {
+		const envWorkspace = readEnv(env, "CLINE_REMOTE_WORKSPACE");
+		if (envWorkspace !== undefined) rawWorkspaces.push(envWorkspace);
+	}
+	const workspaces: string[] = [];
+	for (const raw of rawWorkspaces) {
+		const resolved = path.resolve(cwd, raw);
+		if (!workspaces.includes(resolved)) workspaces.push(resolved);
+	}
+	if (workspaces.length === 0) workspaces.push(path.resolve(cwd, ""));
+	const workspaceRoot = workspaces[0] as string;
 
 	const hubUrl = readFlag("hub-url");
 	const hubToken = readFlag("hub-token");
@@ -224,8 +253,12 @@ export function resolveAgentConfig(
 		hubOverride = { url: hubUrl, authToken: hubToken };
 	}
 
-	if (hubOverride === undefined && !isDirectory(workspaceRoot)) {
-		throw new AgentConfigError(`--workspace directory does not exist: ${workspaceRoot}`);
+	if (hubOverride === undefined) {
+		for (const workspace of workspaces) {
+			if (!isDirectory(workspace)) {
+				throw new AgentConfigError(`--workspace directory does not exist: ${workspace}`);
+			}
+		}
 	}
 
 	const rawDataDir = readFlag("data-dir") ?? readEnv(env, "CLINE_DATA_DIR");
@@ -261,6 +294,7 @@ export function resolveAgentConfig(
 		server,
 		token,
 		name,
+		workspaces,
 		workspaceRoot,
 		dataDir,
 		hubOverride,
