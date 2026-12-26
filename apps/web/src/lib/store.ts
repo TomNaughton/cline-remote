@@ -285,6 +285,25 @@ function patchSessionFromEvent(
 	};
 }
 
+/** Mirrors the composer's Act | Plan choice onto a session summary (takes effect on send). */
+function patchSessionMode(
+	sessionsByMachine: Record<string, SessionSummary[]>,
+	machineId: string,
+	sessionId: string,
+	mode: SendMode,
+): Record<string, SessionSummary[]> | undefined {
+	const sessions = sessionsByMachine[machineId];
+	if (!sessions) return undefined;
+	const index = sessions.findIndex((session) => session.sessionId === sessionId);
+	const current = index >= 0 ? sessions[index] : undefined;
+	if (!current || current.mode === mode) return undefined;
+	const next: SessionSummary = { ...current, mode };
+	return {
+		...sessionsByMachine,
+		[machineId]: [...sessions.slice(0, index), next, ...sessions.slice(index + 1)],
+	};
+}
+
 /**
  * Events for a session that is not in the loaded list (e.g. a VS Code session that started while
  * the page was open) trigger a debounced `sessions.list` refresh so the sidebar picks it up.
@@ -725,6 +744,12 @@ export const useAppStore = create<AppState>()((set, get) => ({
 
 			if (state.activeSessionId !== undefined) {
 				const sessionId = state.activeSessionId;
+				const sessionsByMachine = patchSessionMode(
+					state.sessionsByMachine,
+					machineId,
+					sessionId,
+					mode,
+				);
 				set({
 					chat: {
 						...state.chat,
@@ -732,6 +757,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
 						streaming: true,
 						lastError: undefined,
 					},
+					...(sessionsByMachine !== undefined ? { sessionsByMachine } : {}),
 				});
 				const params: SendParams = {
 					sessionId,

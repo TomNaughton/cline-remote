@@ -173,6 +173,7 @@ function createFakeCline() {
 		),
 		listHistory: vi.fn(async (_options?: unknown): Promise<Record<string, unknown>[]> => []),
 		readMessages: vi.fn(async (_sessionId: string): Promise<unknown[]> => []),
+		readLiveMessages: vi.fn(async (_sessionId: string): Promise<unknown[]> => []),
 		dispose: vi.fn(async () => undefined),
 		emit: (event: CoreSessionEvent): void => {
 			for (const listener of listeners) listener(event);
@@ -521,6 +522,7 @@ describe("ClineHubRuntime", () => {
 			prompt: "Ignored because metadata has a title",
 			metadata: {
 				title: "Fix the tests",
+				mode: "plan",
 				reasonLevel: "xhigh",
 				usage: { inputTokens: 10, outputTokens: 5, totalCost: 0.01 },
 			},
@@ -539,6 +541,7 @@ describe("ClineHubRuntime", () => {
 				providerId: "anthropic",
 				modelId: "claude-sonnet-4-5",
 				source: "vscode",
+				mode: "plan",
 				reasonLevel: "xhigh",
 				workspaceRoot: "/repo",
 				createdAt: Date.parse("2026-01-01T00:00:00.000Z"),
@@ -628,6 +631,77 @@ describe("ClineHubRuntime", () => {
 		});
 	});
 
+	it("rebuilds a hosted session when the requested mode differs", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness();
+		// Regression: @cline/core bakes `mode` into the session runtime (plan/act system prompt
+		// + tool set); the per-turn `mode` on a send only wraps the user message.
+		fakeCline.get.mockResolvedValue({
+			sessionId: "sess-1",
+			source: "web",
+			provider: "anthropic",
+			model: "claude-sonnet-4-5",
+			workspaceRoot: "/repo",
+			cwd: "/repo",
+			metadata: { mode: "act", autoApproveTools: true, title: "Kept" },
+		});
+		fakeCline.readLiveMessages.mockResolvedValueOnce(plainTextHistory);
+		fakeCline.start.mockResolvedValueOnce({ sessionId: "sess-1" });
+
+		await runtime.sendMessage({
+			sessionId: "sess-1",
+			prompt: "plan this",
+			mode: "plan",
+			providerId: "anthropic",
+			modelId: "claude-sonnet-4-5",
+			reasonLevel: "high",
+		});
+
+		expect(fakeCline.start).toHaveBeenCalledWith(
+			expect.objectContaining({
+				source: "web",
+				interactive: true,
+				initialMessages: plainTextHistory,
+				toolPolicies: { "*": { autoApprove: true } },
+				config: expect.objectContaining({
+					sessionId: "sess-1",
+					providerId: "anthropic",
+					modelId: "claude-sonnet-4-5",
+					mode: "plan",
+					thinking: true,
+					reasoningEffort: "high",
+					workspaceRoot: "/repo",
+				}),
+				sessionMetadata: expect.objectContaining({
+					title: "Kept",
+					mode: "plan",
+					autoApproveTools: true,
+				}),
+			}),
+		);
+		expect(fakeCline.send).toHaveBeenCalledWith({
+			sessionId: "sess-1",
+			prompt: "plan this",
+			mode: "plan",
+		});
+		expect(fakeCline.update).toHaveBeenCalledWith("sess-1", {
+			metadata: expect.objectContaining({ mode: "plan" }),
+		});
+	});
+
+	it("does not rebuild a hosted session when the requested mode matches", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness();
+		fakeCline.get.mockResolvedValue({ sessionId: "sess-1", metadata: { mode: "plan" } });
+
+		await runtime.sendMessage({ sessionId: "sess-1", prompt: "next step", mode: "plan" });
+
+		expect(fakeCline.start).not.toHaveBeenCalled();
+		expect(fakeCline.send).toHaveBeenCalledWith({
+			sessionId: "sess-1",
+			prompt: "next step",
+			mode: "plan",
+		});
+	});
+
 	it("adopts a session the hub does not host and retries the send", async () => {
 		const { runtime, fakeCline } = await createRuntimeHarness();
 		const notHosted = Object.assign(new Error("Unknown session: vscode-1"), {
@@ -689,7 +763,7 @@ describe("ClineHubRuntime", () => {
 			source: "vscode",
 			provider: "anthropic",
 			model: "claude-sonnet-4-5",
-			metadata: {},
+			metadata: { mode: "plan" },
 		});
 		fakeCline.readMessages.mockResolvedValueOnce(plainTextHistory);
 		fakeCline.start.mockResolvedValueOnce({ sessionId: "vscode-2" });
@@ -1287,6 +1361,36 @@ describe("ClineHubRuntime workspaces, file index and slash commands", () => {
 			sessionId: "sess-1",
 			prompt: "/release-notes v1.2",
 			mode: "act",
+		});
+	});
+
+	it("rebuilds a hosted session when a slash command switches its mode", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness();
+		fakeCline.get.mockResolvedValue({
+			sessionId: "sess-1",
+			source: "web",
+			provider: "anthropic",
+			model: "m",
+			metadata: { mode: "act" },
+		});
+		fakeCline.readLiveMessages.mockResolvedValueOnce(plainTextHistory);
+		fakeCline.start.mockResolvedValueOnce({ sessionId: "sess-1" });
+
+		await runtime.sendMessage({
+			sessionId: "sess-1",
+			prompt: "/plan tighten the copy",
+			mode: "act",
+		});
+
+		expect(fakeCline.start).toHaveBeenCalledWith(
+			expect.objectContaining({
+				config: expect.objectContaining({ sessionId: "sess-1", mode: "plan" }),
+			}),
+		);
+		expect(fakeCline.send).toHaveBeenCalledWith({
+			sessionId: "sess-1",
+			prompt: "tighten the copy",
+			mode: "plan",
 		});
 	});
 

@@ -212,6 +212,7 @@ export function mapSessionRecordToSummary(record: SessionRecordLike): SessionSum
 	}
 	if (typeof record.model === "string" && record.model.length > 0) summary.modelId = record.model;
 	if (typeof record.source === "string" && record.source.length > 0) summary.source = record.source;
+	if (metadata?.mode === "act" || metadata?.mode === "plan") summary.mode = metadata.mode;
 	const reasonLevel = normalizeReasonEffort(metadata?.reasonLevel);
 	if (reasonLevel !== undefined) summary.reasonLevel = reasonLevel;
 	if (typeof record.workspaceRoot === "string" && record.workspaceRoot.length > 0) {
@@ -248,7 +249,7 @@ interface ConnectionOverrides {
 	reasonLevel?: ReasonLevel;
 }
 
-interface AdoptSessionInput {
+interface ResumeSessionInput {
 	sessionId: string;
 	providerId?: string;
 	modelId?: string;
@@ -256,6 +257,11 @@ interface AdoptSessionInput {
 	mode?: "act" | "plan";
 	/** Pre-fetched session record (skips the redundant `cline.get` when the caller already has it). */
 	record?: SessionRecordLike;
+	/**
+	 * Keep the session's recorded auto-approve policy (mode-switch rebuilds of hub-hosted
+	 * sessions); adopting a session owned by another client always forces approvals on.
+	 */
+	preserveToolPolicy?: boolean;
 }
 
 function connectionOverridesOf(params: SendParams): ConnectionOverrides | undefined {
@@ -791,6 +797,8 @@ export class ClineHubRuntime implements AgentRuntime {
 			throw error;
 		}
 		const effective: SendParams = { ...params, prompt: resolved.prompt, mode: resolved.mode };
+		const record = await this.fetchSessionRecord(cline, effective.sessionId);
+		await this.switchSessionModeIfNeeded(cline, effective, record);
 		const overrides = connectionOverridesOf(effective);
 		if (overrides !== undefined) {
 			await this.applyConnectionOverrides(cline, effective.sessionId, overrides);
@@ -806,12 +814,13 @@ export class ClineHubRuntime implements AgentRuntime {
 			// in-process controller). Adopt it into the hub host — seeded from its persisted
 			// transcript — and retry the send so the web can drive it.
 			try {
-				await this.adoptSession(cline, {
+				await this.resumeSessionInHub(cline, {
 					sessionId: effective.sessionId,
 					...(effective.providerId !== undefined ? { providerId: effective.providerId } : {}),
 					...(effective.modelId !== undefined ? { modelId: effective.modelId } : {}),
 					...(effective.reasonLevel !== undefined ? { reasonLevel: effective.reasonLevel } : {}),
 					mode: effective.mode,
+					...(record !== undefined ? { record } : {}),
 				});
 			} catch (adoptError) {
 				this.emitTurnError(effective.sessionId, adoptError, "failed to adopt session");
@@ -896,21 +905,83 @@ export class ClineHubRuntime implements AgentRuntime {
 		}
 	}
 
+	/** Reads a session record, tolerating hub errors (treated as "no record"). */
+	private async fetchSessionRecord(
+		cline: ClineCore,
+		sessionId: string,
+	): Promise<SessionRecordLike | undefined> {
+		return (await cline.get(sessionId).catch(() => undefined)) as SessionRecordLike | undefined;
+	}
+
 	/**
-	 * Resumes a persisted session (created by another client, e.g. the VS Code extension) into the
-	 * hub's session host under the same session id, seeded with its transcript, so subsequent
-	 * `send`/`abort`/`stop`/connection updates and approval routing work exactly like for
-	 * hub-created sessions.
+	 * `@cline/core` bakes `mode` into the session runtime when it is built (system prompt with
+	 * the plan/act instructions plus the mode's tool set — plan mode disables the editor tool and
+	 * installs the read-only `run_commands` guard). The per-turn `mode` on `run.start` only wraps
+	 * the user message in `<user_input mode="…">`, so switching the mode of a hosted session
+	 * requires rebuilding its runtime under the same session id, seeded with the live transcript.
 	 */
-	private async adoptSession(cline: ClineCore, input: AdoptSessionInput): Promise<void> {
+	private async switchSessionModeIfNeeded(
+		cline: ClineCore,
+		params: SendParams,
+		record: SessionRecordLike | undefined,
+	): Promise<void> {
+		if (record === undefined) return;
+		const existingMetadata = isRecord(record.metadata) ? record.metadata : {};
+		const currentMode = existingMetadata.mode === "plan" ? "plan" : "act";
+		if (currentMode === params.mode) return;
+		try {
+			await this.resumeSessionInHub(cline, {
+				sessionId: params.sessionId,
+				mode: params.mode,
+				record,
+				preserveToolPolicy: true,
+				...(params.providerId !== undefined ? { providerId: params.providerId } : {}),
+				...(params.modelId !== undefined ? { modelId: params.modelId } : {}),
+				...(params.reasonLevel !== undefined ? { reasonLevel: params.reasonLevel } : {}),
+			});
+		} catch (error) {
+			this.emitTurnError(params.sessionId, error, "failed to switch session mode");
+			throw error;
+		}
+		await this.updateSessionMetadata(params.sessionId, { mode: params.mode }).catch((error) => {
+			this.logger.debug("failed to persist mode on session metadata", {
+				sessionId: params.sessionId,
+				err: messageOf(error),
+			});
+		});
+	}
+
+	/**
+	 * Reads the transcript used to seed a rebuilt session: prefers the live in-memory conversation
+	 * (so a session whose persisted transcript lags behind is not truncated), falling back to the
+	 * persisted transcript.
+	 */
+	private async readResumableMessages(
+		cline: ClineCore,
+		sessionId: string,
+	): Promise<Awaited<ReturnType<ClineCore["readMessages"]>>> {
+		const live = cline.readLiveMessages;
+		if (typeof live === "function") {
+			const messages = await live.call(cline, sessionId).catch(() => undefined);
+			if (Array.isArray(messages) && messages.length > 0) return messages;
+		}
+		return cline.readMessages(sessionId);
+	}
+
+	/**
+	 * Rebuilds the session runtime under the same session id in the hub's session host, seeded
+	 * with its transcript. Used to adopt a persisted session (created by another client, e.g. the
+	 * VS Code extension) so subsequent `send`/`abort`/`stop`/connection updates and approval
+	 * routing work exactly like for hub-created sessions, and to switch the mode of a hosted
+	 * session (see {@link switchSessionModeIfNeeded}).
+	 */
+	private async resumeSessionInHub(cline: ClineCore, input: ResumeSessionInput): Promise<void> {
 		const sessionId = input.sessionId;
-		const record =
-			input.record ??
-			((await cline.get(sessionId).catch(() => undefined)) as SessionRecordLike | undefined);
+		const record = input.record ?? (await this.fetchSessionRecord(cline, sessionId));
 		if (record === undefined) {
 			throw new ProtocolError("rpc_failed", `Session ${sessionId} was not found.`);
 		}
-		const messages = await cline.readMessages(sessionId);
+		const messages = await this.readResumableMessages(cline, sessionId);
 		if (!Array.isArray(messages) || messages.length === 0) {
 			throw new ProtocolError(
 				"rpc_failed",
@@ -942,6 +1013,10 @@ export class ClineHubRuntime implements AgentRuntime {
 			typeof record.source === "string" && record.source.length > 0 ? record.source : "web";
 		const mode = input.mode ?? (existingMetadata.mode === "plan" ? "plan" : "act");
 		const reasonLevel = input.reasonLevel ?? normalizeReasonEffort(existingMetadata.reasonLevel);
+		// Mode-switch rebuilds keep the session's own auto-approve policy; adopting a session
+		// owned by another client always requires browser approval.
+		const autoApproveTools =
+			input.preserveToolPolicy === true && existingMetadata.autoApproveTools === true;
 		const config: ClineCoreStartInput["config"] = {
 			sessionId,
 			workspaceRoot,
@@ -960,10 +1035,14 @@ export class ClineHubRuntime implements AgentRuntime {
 			missionLogIntervalMs: MISSION_LOG_INTERVAL_MS,
 			checkpoint: { enabled: true },
 		};
-		this.logger.info("adopting session into the Cline hub", {
+		if (typeof existingMetadata.maxIterations === "number") {
+			config.maxIterations = existingMetadata.maxIterations;
+		}
+		this.logger.info("resuming session in the Cline hub", {
 			sessionId,
 			providerId,
 			modelId,
+			mode,
 			source,
 			messages: messages.length,
 		});
@@ -972,12 +1051,12 @@ export class ClineHubRuntime implements AgentRuntime {
 			interactive: true,
 			initialMessages: messages,
 			config,
-			toolPolicies: { "*": { autoApprove: false } },
+			toolPolicies: { "*": { autoApprove: autoApproveTools } },
 			sessionMetadata: {
 				...existingMetadata,
 				source,
 				mode,
-				autoApproveTools: false,
+				autoApproveTools,
 				...(reasonLevel !== undefined ? { reasonLevel } : {}),
 			},
 		});
@@ -1012,7 +1091,7 @@ export class ClineHubRuntime implements AgentRuntime {
 				`Session ${sessionId} is running in another client; wait for the current turn to finish before taking it over.`,
 			);
 		}
-		await this.adoptSession(cline, { sessionId, record });
+		await this.resumeSessionInHub(cline, { sessionId, record });
 	}
 
 	async abort(sessionId: string): Promise<void> {

@@ -31,6 +31,8 @@ export const SessionSummarySchema = z.object({
 	modelId: z.string().optional(),
 	/** Originating Cline client: `web`, `cli`, `vscode`, … (from the session record `source`). */
 	source: z.string().optional(),
+	/** Interaction mode recorded on the session (web-created sessions store it in metadata). */
+	mode: z.enum(["act", "plan"]).optional(),
 	/** Reasoning level recorded on the session (web-created sessions store it in metadata). */
 	reasonLevel: ReasonLevelSchema.optional(),
 	workspaceRoot: z.string().optional(),

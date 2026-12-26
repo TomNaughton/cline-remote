@@ -98,6 +98,8 @@ export function Composer() {
 	const textareaRef = useRef<HTMLTextAreaElement>(null);
 	/** Session whose provider/model/reasoning is currently reflected by the dropdowns. */
 	const syncedSessionRef = useRef<string | undefined>(undefined);
+	/** `sessionId:mode` key of the active session's mode last reflected by the Act | Plan toggle. */
+	const syncedModeRef = useRef<string | undefined>(undefined);
 
 	const machineOnline = machine?.online ?? false;
 	const catalogStatus = catalog?.status ?? "idle";
@@ -219,6 +221,21 @@ export function Composer() {
 		setReasonLevel(selection.reasonLevel ?? reasonLevel);
 		// `catalog` identity changes only when the catalog state is replaced.
 	}, [activeSession, catalog, catalogStatus, modelId, providerId, reasonLevel]);
+
+	// Reflect the active session's recorded interaction mode in the Act | Plan toggle. Keyed on
+	// `sessionId:mode` so a session list refresh cannot clobber a pending toggle, while session
+	// switches and a completed mode switch (new recorded mode) update the toggle. A new session
+	// keeps the last toggle choice.
+	useEffect(() => {
+		if (activeSession === undefined) {
+			syncedModeRef.current = undefined;
+			return;
+		}
+		const sessionModeKey = `${activeSession.sessionId}:${activeSession.mode ?? ""}`;
+		if (syncedModeRef.current === sessionModeKey) return;
+		syncedModeRef.current = sessionModeKey;
+		setMode(activeSession.mode ?? "act");
+	}, [activeSession]);
 
 	// Fetch model lists for providers without embedded catalog models.
 	useEffect(() => {
