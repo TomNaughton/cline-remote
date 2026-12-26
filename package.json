@@ -1,0 +1,36 @@
+{
+	"name": "cline-remote",
+	"private": true,
+	"version": "0.0.0",
+	"type": "module",
+	"description": "Self-hosted web app to see and control Cline sessions running on another machine",
+	"license": "Apache-2.0",
+	"workspaces": [
+		"packages/*",
+		"apps/*"
+	],
+	"engines": {
+		"node": ">=22"
+	},
+	"scripts": {
+		"build": "npm run build -w @cline-remote/protocol && npm run build -w @cline-remote/server && npm run build -w cline-remote-agent && npm run build -w @cline-remote/web",
+		"build:protocol": "npm run build -w @cline-remote/protocol",
+		"typecheck": "npm run typecheck --workspaces --if-present",
+		"test": "vitest run --passWithNoTests",
+		"test:watch": "vitest",
+		"lint": "biome check .",
+		"format": "biome format --write .",
+		"dev:server": "npm run build:protocol && tsx watch apps/server/src/index.ts",
+		"dev:web": "npm run dev -w @cline-remote/web",
+		"dev:agent": "npm run build:protocol && tsx scripts/fake-agent.ts",
+		"agent": "node packages/agent/dist/cli.js",
+		"smoke": "npm run build:protocol && tsx scripts/smoke.ts"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "^2.3.0",
+		"@types/node": "^24.0.0",
+		"tsx": "^4.20.0",
+		"typescript": "^5.9.0",
+		"vitest": "^4.0.0"
+	}
+}

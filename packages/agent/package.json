@@ -1,0 +1,33 @@
+{
+	"name": "cline-remote-agent",
+	"version": "0.0.0",
+	"private": true,
+	"type": "module",
+	"description": "Connects a Cline Hub (hub mode) on this machine to a cline-remote server",
+	"bin": {
+		"cline-remote-agent": "dist/cli.js"
+	},
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"import": "./dist/index.js"
+		}
+	},
+	"files": [
+		"dist"
+	],
+	"engines": {
+		"node": ">=22"
+	},
+	"scripts": {
+		"build": "tsc -p tsconfig.json",
+		"typecheck": "tsc -p tsconfig.json --noEmit",
+		"test": "vitest run --passWithNoTests"
+	},
+	"dependencies": {
+		"@cline-remote/protocol": "*",
+		"@cline/core": "^0.2.3",
+		"ws": "^8.18.0",
+		"zod": "^4.0.0"
+	}
+}

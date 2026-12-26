@@ -1,0 +1,12 @@
+{
+	"name": "@cline-remote/web",
+	"version": "0.0.0",
+	"private": true,
+	"type": "module",
+	"description": "React SPA for cline-remote (Vite + Tailwind)",
+	"scripts": {
+		"dev": "vite",
+		"build": "vite build",
+		"typecheck": "tsc --noEmit"
+	}
+}
