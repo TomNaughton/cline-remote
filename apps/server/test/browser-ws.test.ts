@@ -106,11 +106,15 @@ describe("/ws/browser session", () => {
 
 		const browser = trackBrowser(new TestBrowserClient(srv.url, cookie));
 		const welcome = await browser.waitFor("welcome");
+		// `epoch` identifies the relay's seq namespace so clients can drop stale cursors on a restart.
 		expect(welcome).toEqual({
 			t: "welcome",
 			protocolVersion: PROTOCOL_VERSION,
 			user: { name: "admin" },
+			epoch: expect.any(String) as unknown,
 		});
+		const epoch = (welcome as { epoch?: string }).epoch ?? "";
+		expect(epoch.length).toBeGreaterThan(0);
 
 		const machines = await browser.waitFor("machines");
 		expect(machines.machines).toHaveLength(1);

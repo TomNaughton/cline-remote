@@ -24,7 +24,7 @@ scripts/smoke.ts             (new)
 ## Browser socket (`ws/browser`)
 
 1. Auth: read `cr_session` cookie from the upgrade `request.headers.cookie`; verify with `verifySessionCookie(value, config.sessionSecret)`; failure → HTTP 401 before upgrade.
-2. On connect: create `BrowserClient { id, user, socket, subscriptions: Set<subKey>, alive }`; send `welcome { protocolVersion, user:{name} }` then `machines` (current `registry.listViews()`); subscribe to `registry.onChange` → push `machines` on every change.
+2. On connect: create `BrowserClient { id, user, socket, subscriptions: Set<subKey>, alive }`; send `welcome { protocolVersion, user:{name}, epoch }` (see step 11 finding 7 — the relay owns the browser-visible per-session `seq` and its `epoch` lets clients reset cursors after a server restart) then `machines` (current `registry.listViews()`); subscribe to `registry.onChange` → push `machines` on every change.
 3. Frame loop with `parseBrowserFrame` (invalid → `error {code:"invalid_frame"}` and keep the socket; 2 invalid frames in a row → close).
 4. Liveness: ping every 25 s, drop after 70 s silence.
 5. On close: remove client from relay; nothing else (pending approvals are *not* auto-rejected here — see approval policy below).

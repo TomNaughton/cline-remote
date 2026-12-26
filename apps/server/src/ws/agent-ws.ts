@@ -32,6 +32,8 @@ export interface AgentWsOptions {
 	livenessTimeoutMs?: number;
 	/** Relay hooks wired in step 05. Non-heartbeat/status/pong/rpc.reply frames land here. */
 	onAgentFrame?: (machineId: string, frame: AgentToServerFrame) => void;
+	/** Called once a new agent connection has completed its `hello` handshake. */
+	onAgentConnected?: (machineId: string) => void;
 	onAgentClosed?: (machineId: string, reason: string) => void;
 }
 
@@ -103,6 +105,7 @@ export function createAgentWsRoutes(deps: AgentWsDeps): FastifyPluginAsync {
 		const conn = new AgentConnection(machine.id, socket, logger, now, { audit });
 
 		registry.attach(conn, machine);
+		options.onAgentConnected?.(machine.id);
 		conn.sendFrame({
 			t: "welcome",
 			protocolVersion: PROTOCOL_VERSION,

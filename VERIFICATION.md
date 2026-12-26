@@ -21,7 +21,7 @@ hub and the fixes that landed for them.
 | ----------------------------------------------------------- | ----------------------------------------------------------------------------- |
 | `npm run typecheck`                                         | pass — protocol, server, agent, web (`tsc --noEmit`)                          |
 | `npm run lint`                                              | pass — `biome check .`, 117 files, 0 errors                                   |
-| `npm test`                                                  | pass — **31 files / 355 tests** (unit + integration)                          |
+| `npm test`                                                  | pass — **32 files / 363 tests** (unit + integration)                          |
 | `npm run build`                                             | pass — protocol → server → agent (tsc) + web SPA (`vite build`)               |
 | `npm run smoke`                                             | pass — `SMOKE OK` (real Fastify + fake agent + fake browser, no LLM)          |
 | `docker build -t cline-remote:0.1.0 .`                      | pass                                                                          |
@@ -64,7 +64,7 @@ uses (login → pairing token → `/ws/browser` → `subscribe` → `command` �
 | 20  | Docker-only agent path                                  | **partially verified**          | `cline-remote-agent:0.1.0` image builds and contains the fixed agent (`/app/packages/agent/dist`), `CLINE_DATA_DIR=/home/node/.cline/data`; not executed against the hub in this run (the equivalent `npx`/node path in rows 1–17 was). |
 
 Rows marked _not exercised_ are documented as manual checks / known limitations in the README;
-the protocol and server behaviour behind them is covered by the 355 automated tests.
+the protocol and server behaviour behind them is covered by the 363 automated tests.
 
 ## Defects found during verification and fixed
 
@@ -131,6 +131,35 @@ the protocol and server behaviour behind them is covered by the 355 automated te
    Corrected the note in `plans/11-verification.md` and documented the real override in the README
    troubleshooting section.
 
+7. **Live updates stopped after an agent (or server) restart — the UI only updated after a page
+   refresh** (reported from a real browser session). The agent numbers `session.event` frames with
+   an in-memory per-session counter that restarts at 1 when the agent process restarts, while the
+   server's relay dropped any frame with `seq <= buffer.lastSeq(session)` as "stale". After an agent
+   restart every new event for an existing session was therefore silently dropped; the browser only
+   caught up by re-hydrating the transcript on reload. The same class of bug existed for an open tab
+   when the **server** restarted (relay seq namespace started over while the client kept its old
+   `since`/dedupe cursors). Fixed by making the **relay own the browser-visible sequence**:
+   - `apps/server/src/relay/relay.ts`: agent `seq` is used only for dedupe within the current agent
+     connection epoch (`handleAgentConnected` / `handleAgentClosed` clear it); the relay assigns a
+     monotonically increasing per-session `seq` (`buffer.lastSeq + 1`) for the buffer, broadcasts and
+     replay cursors. New `Relay.epoch` (UUID) is sent in the browser `welcome` frame
+     (`protocol`: optional `welcome.epoch`; `agent-ws`: new `onAgentConnected` hook wired in
+     `server.ts`).
+   - `apps/web`: `BrowserSocket` and the store drop their per-session seq cursors when `welcome`
+     reports a new epoch (`lib/epoch.ts` helper + test), so a restarted server cannot make fresh
+     events look already-seen.
+   - `apps/web/src/lib/store.ts`: after `sessions.create` the new session subscribes with
+     `since: {sessionId: 0}`, replaying the relay buffer so events that arrived before the
+     `sessions.create` reply (e.g. the opening "Thinking" chunk) are not lost.
+     Regression tests: `relay.test.ts` ("keeps the browser-visible sequence monotonic across an agent
+     restart", "exposes a unique epoch per relay instance"), `agent-channel.test.ts`
+     ("invokes onAgentConnected with the machine id after hello"), `browser-ws.test.ts` (welcome
+     carries `epoch`), protocol fixture `welcomeWithEpoch`, web `epoch.test.ts`. Verified live in
+     Chrome against the real hub: follow-up turns streamed without a refresh after an **agent
+   restart** (`FOLLOWUP-OK`, usage, `idle`) and after a **server restart with the page left open**
+     (`AFTER-SERVER-RESTART` delta → usage → `idle`).
+
+Incidental observations (no code change): the hub emits a session-level `ended` event _after_ a
 Incidental observations (no code change): the hub emits a session-level `ended` event _after_ a
 turn's `turn.done` (mapped to a second `turn.done` by the normalizer); the chat reducer tolerates a
 `turn.done` while idle. Session checkpoints (`git stash`) are created in the workspace when the repo

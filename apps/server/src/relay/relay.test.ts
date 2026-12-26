@@ -441,6 +441,42 @@ describe("Relay session events and subscriptions", () => {
 		]);
 	});
 
+	it("keeps the browser-visible sequence monotonic across an agent restart", () => {
+		// Regression: an agent restart resets its in-memory per-session counter to 1. The relay must
+		// still accept those events (and keep numbering them forward), otherwise live updates stop
+		// for every existing session until the browser re-hydrates from the transcript.
+		const harness = makeHarness();
+		const browser = addBrowser(harness, new FakeBrowser());
+		browser.subscriptions.add("sub:m1");
+
+		harness.relay.handleAgentFrame("m1", sessionEvent("s1", 1, delta("one")));
+		harness.relay.handleAgentFrame("m1", sessionEvent("s1", 2, delta("two")));
+
+		// Agent process restarts: new connection epoch, its per-session counter starts at 1 again.
+		harness.relay.handleAgentConnected("m1");
+		harness.relay.handleAgentFrame("m1", sessionEvent("s1", 1, delta("three")));
+		harness.relay.handleAgentFrame("m1", sessionEvent("s1", 2, delta("four")));
+		// Duplicates within the new connection are still dropped.
+		harness.relay.handleAgentFrame("m1", sessionEvent("s1", 2, delta("duplicate")));
+
+		expect(browser.framesOf("session.event").map((frame) => [frame.seq, frame.event])).toEqual([
+			[1, delta("one")],
+			[2, delta("two")],
+			[3, delta("three")],
+			[4, delta("four")],
+		]);
+		expect(harness.buffer.lastSeq("m1", "s1")).toBe(4);
+		// Cursors handed out before the restart still replay what they missed.
+		expect(harness.buffer.since("m1", "s1", 2).map((entry) => entry.seq)).toEqual([3, 4]);
+	});
+
+	it("exposes a unique epoch per relay instance", () => {
+		const first = makeHarness().relay.epoch;
+		const second = makeHarness().relay.epoch;
+		expect(first.length).toBeGreaterThan(0);
+		expect(first).not.toBe(second);
+	});
+
 	it("replays buffered events after since on subscribe, keeping original seq order", async () => {
 		const harness = makeHarness();
 		harness.relay.handleAgentFrame("m1", sessionEvent("s1", 1));

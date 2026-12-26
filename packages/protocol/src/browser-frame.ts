@@ -43,6 +43,11 @@ const BrowserFrameByTypeSchema = z.discriminatedUnion("t", [
 		t: z.literal("welcome"),
 		protocolVersion: z.string(),
 		user: z.object({ name: z.string() }),
+		/**
+		 * Server-process epoch. Changes whenever the relay's replay buffer (and therefore its
+		 * per-session `seq` namespace) starts over, so clients can drop stale `since` cursors.
+		 */
+		epoch: z.string().optional(),
 	}),
 	z.object({ t: z.literal("machines"), machines: z.array(MachineViewSchema) }),
 	z.object({

@@ -14,6 +14,7 @@ import { create } from "zustand";
 import { api, HttpError } from "../api/http";
 import { BrowserSocket, type SocketStatus } from "../api/socket";
 import { applyChatEvent, type ChatState, emptyChatState, hydrate } from "./chat-reducer";
+import { observeEpoch } from "./epoch";
 
 /** A pending tool-approval request as shown by the UI (across all machines). */
 export interface PendingApproval {
@@ -92,6 +93,8 @@ let reconnectCheckTimer: ReturnType<typeof setTimeout> | undefined;
 let localMessageCounter = 0;
 let toastCounter = 0;
 let lastSeqBySession = new Map<string, number>();
+/** Relay epoch of the server this page is connected to (see `welcome.epoch`). */
+let relayEpoch: string | undefined;
 
 interface HydratingSession {
 	machineId: string;
@@ -148,6 +151,7 @@ function clearReconnectCheck(): void {
 function resetToAnon(): void {
 	clearReconnectCheck();
 	lastSeqBySession = new Map();
+	relayEpoch = undefined;
 	hydrating = undefined;
 	useAppStore.setState({
 		auth: { status: "anon" },
@@ -237,6 +241,11 @@ function patchSessionFromEvent(
 function handleFrame(frame: ServerToBrowserFrame): void {
 	switch (frame.t) {
 		case "welcome": {
+			// A new relay epoch means the server restarted and its per-session seq namespace
+			// started over; drop our seq cursors so fresh events are not treated as already seen.
+			const observed = observeEpoch(relayEpoch, frame.epoch);
+			relayEpoch = observed.epoch;
+			if (observed.changed) lastSeqBySession = new Map();
 			const state = useAppStore.getState();
 			if (state.auth.status === "authed") {
 				useAppStore.setState({ auth: { status: "authed", user: frame.user } });
@@ -627,7 +636,10 @@ export const useAppStore = create<AppState>()((set, get) => ({
 					activeSessionId: result.sessionId,
 					chat: { messages: [userMessage], streaming: true },
 				});
-				socket.subscribe(machineId, result.sessionId);
+				// Replay the relay buffer from 0: the first events of the turn (e.g. the opening
+				// reasoning chunk) can arrive before the `sessions.create` reply and were dropped
+				// while `activeSessionId` was still unset.
+				socket.subscribe(machineId, result.sessionId, { [result.sessionId]: 0 });
 				void loadSessions(machineId);
 			} catch (error) {
 				set({ chat: { ...get().chat, lastError: toMessage(error) } });

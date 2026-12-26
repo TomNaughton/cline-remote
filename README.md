@@ -303,7 +303,7 @@ Data flow: **Cline Hub → agent → relay server → browser**, and commands/ap
 - **Wire protocol version:** `PROTOCOL_VERSION = "1"` on both handshakes; mismatches are rejected (`protocol_mismatch`, close `4400`).
 - **Normalized chat events** (one UI vocabulary): `assistant.delta`, `reasoning.delta`, `tool.started`, `tool.updated`, `tool.completed`, `media`, `notice`, `turn.done`, `turn.error`, `session.status`, `session.ended`.
 - **RPC registry** (allow-listed, zod-validated): `hub.status`, `sessions.list|get|messages|create|send|abort|stop|delete|updateMetadata`, `providers.catalog|models`, `approvals.pending`. `sessions.send` is a dispatch — completion arrives as `turn.done`.
-- **Reconnect/replay:** the server buffers session events per session; a browser re-subscribing with `since: <lastSeq>` receives the missed events; multiple browsers can watch the same session simultaneously.
+- **Reconnect/replay:** the server buffers session events per session; a browser re-subscribing with `since: <lastSeq>` receives the missed events; multiple browsers can watch the same session simultaneously. `seq` on `session.event` is assigned by the server (monotonic per session for its process lifetime — restarting the agent never interrupts live streaming), and `welcome` carries the server `epoch` so clients reset their replay cursors after a server restart.
 
 See [`implementation_plan.md`](./implementation_plan.md) for the master design and [`plans/`](./plans) for the per-step implementation plans.
 

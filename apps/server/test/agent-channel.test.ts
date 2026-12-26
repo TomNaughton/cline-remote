@@ -260,6 +260,19 @@ describe("agent handshake", () => {
 		expect(srv.registry.isOnline(pairing.machineId)).toBe(false);
 	});
 
+	it("invokes onAgentConnected with the machine id after hello", async () => {
+		const connected: string[] = [];
+		server = await startTestServer({ agentWs: { onAgentConnected: (id) => connected.push(id) } });
+		const srv = server;
+		const { cookie } = await login(srv.url);
+		const pairing = await createPairingToken(srv.url, cookie);
+
+		const agent = openAgent(wsUrl(srv.url), pairing.token);
+		await agent.connectAndHandshake(); // resumes once `hello` + `welcome` completed
+		await waitUntil(() => connected.includes(pairing.machineId));
+		expect(connected).toEqual([pairing.machineId]);
+	});
+
 	it("also accepts the token as a query parameter", async () => {
 		server = await startTestServer();
 		const srv = server;

@@ -3,6 +3,7 @@ import {
 	parseServerToBrowserFrame,
 	type ServerToBrowserFrame,
 } from "@cline-remote/protocol";
+import { observeEpoch } from "../lib/epoch";
 
 /** Browser → server command methods are the RPC registry methods (server-side allow-list). */
 export type BrowserCommandMethod = AgentRpcMethod;
@@ -80,6 +81,8 @@ export class BrowserSocket {
 	private readonly subscriptions = new Map<string, StoredSubscription>();
 	/** Last seen `session.event` seq per machine → session. */
 	private readonly lastSeq = new Map<string, Map<string, number>>();
+	/** Relay epoch of the server this client is talking to (see `welcome.epoch`). */
+	private epoch: string | undefined;
 
 	constructor(private readonly handlers: BrowserSocketHandlers) {}
 
@@ -238,6 +241,11 @@ export class BrowserSocket {
 				this.welcomed = true;
 				this.everWelcomed = true;
 				this.reconnectAttempt = 0;
+				// A new relay epoch means the server restarted: per-session seq cursors from the
+				// previous process are meaningless, so drop them before replaying subscriptions.
+				const observed = observeEpoch(this.epoch, frame.epoch);
+				this.epoch = observed.epoch;
+				if (observed.changed) this.lastSeq.clear();
 				this.setStatus("open");
 				this.replaySubscriptions();
 				break;

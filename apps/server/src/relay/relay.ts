@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
 	AGENT_RPC,
 	type AgentRpcMethod,
@@ -105,12 +106,40 @@ const AUDITED_COMMANDS: ReadonlySet<AgentRpcMethod> = new Set<AgentRpcMethod>([
  *   rejects, and pending approvals survive browser disconnects and are re-sent on subscribe.
  */
 export class Relay {
+	/**
+	 * Identity of this relay's replay-buffer epoch. Browsers receive it in `welcome`; when it
+	 * changes (server restart) their per-session `since` cursors are reset.
+	 */
+	readonly epoch = randomUUID();
+
 	private readonly browsers = new Set<BrowserClient>();
 	private readonly unsubscribeRegistry = new Map<BrowserClient, () => void>();
+	/** Last agent-supplied `seq` per machine+session for the *current* agent connection epoch. */
+	private readonly agentLastSeq = new Map<string, number>();
 	private readonly now: () => number;
 
 	constructor(private readonly deps: RelayDeps) {
 		this.now = deps.now ?? Date.now;
+	}
+
+	private agentKey(machineId: string, sessionId: string): string {
+		return `${machineId}\u0000${sessionId}`;
+	}
+
+	private clearAgentSeqs(machineId: string): void {
+		const prefix = `${machineId}\u0000`;
+		for (const key of [...this.agentLastSeq.keys()]) {
+			if (key.startsWith(prefix)) this.agentLastSeq.delete(key);
+		}
+	}
+
+	/**
+	 * Called when an agent connection registers. The agent numbers events per session with an
+	 * in-memory counter that restarts at 1 when the agent process restarts, so dedupe state is
+	 * scoped to the connection epoch (the relay's own browser-visible sequence keeps counting).
+	 */
+	handleAgentConnected(machineId: string): void {
+		this.clearAgentSeqs(machineId);
 	}
 
 	/** Registers a browser and starts pushing `machines` frames on every registry change. */
@@ -183,6 +212,7 @@ export class Relay {
 	 * replacement connection is already online (agent reconnect/replacement keeps approvals alive).
 	 */
 	handleAgentClosed(machineId: string, reason: string): void {
+		this.clearAgentSeqs(machineId);
 		if (this.deps.registry.isOnline(machineId)) return;
 		const resolved = this.deps.approvals.resolveAllForMachine(machineId);
 		for (const pending of resolved) {
@@ -364,16 +394,24 @@ export class Relay {
 		frame: Extract<AgentToServerFrame, { t: "session.event" }>,
 	): void {
 		const { sessionId, seq, event } = frame;
-		const current = this.deps.buffer.lastSeq(machineId, sessionId);
-		if (seq <= current) {
+		// The agent's `seq` is only meaningful within one agent connection: it dedupes duplicate
+		// frames from the same connection and restarts at 1 when the agent restarts. The relay owns
+		// the browser-visible sequence instead — strictly monotonic per session for the lifetime of
+		// this server process — so fresh events after an agent restart are never mistaken for stale
+		// ones by the replay buffer, subscribed browsers or their `since` cursors.
+		const agentKey = this.agentKey(machineId, sessionId);
+		const agentLast = this.agentLastSeq.get(agentKey) ?? 0;
+		if (seq <= agentLast) {
 			this.deps.logger.debug(
-				{ machineId, sessionId, seq, lastSeq: current },
+				{ machineId, sessionId, seq, agentLastSeq: agentLast },
 				"dropping duplicate or stale session event",
 			);
 			return;
 		}
-		this.deps.buffer.push(machineId, sessionId, seq, event, this.now());
-		this.broadcast({ t: "session.event", machineId, sessionId, seq, event }, (c) =>
+		this.agentLastSeq.set(agentKey, seq);
+		const nextSeq = this.deps.buffer.lastSeq(machineId, sessionId) + 1;
+		this.deps.buffer.push(machineId, sessionId, nextSeq, event, this.now());
+		this.broadcast({ t: "session.event", machineId, sessionId, seq: nextSeq, event }, (c) =>
 			c.subscribed(machineId, sessionId),
 		);
 	}

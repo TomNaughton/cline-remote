@@ -322,6 +322,12 @@ export const serverToBrowserFrameFixtures = {
 		protocolVersion: "1",
 		user: { name: "admin" },
 	} satisfies ServerToBrowserFrame,
+	welcomeWithEpoch: {
+		t: "welcome",
+		protocolVersion: "1",
+		user: { name: "admin" },
+		epoch: "epoch_1",
+	} satisfies ServerToBrowserFrame,
 	machines: { t: "machines", machines: [machineViewFixture] } satisfies ServerToBrowserFrame,
 	replyOk: {
 		t: "reply",

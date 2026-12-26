@@ -299,6 +299,10 @@ export async function buildServer(
 					relay.handleAgentFrame(machineId, frame);
 					deps.agentWs?.onAgentFrame?.(machineId, frame);
 				},
+				onAgentConnected: (machineId) => {
+					relay.handleAgentConnected(machineId);
+					deps.agentWs?.onAgentConnected?.(machineId);
+				},
 				onAgentClosed: (machineId, reason) => {
 					relay.handleAgentClosed(machineId, reason);
 					deps.agentWs?.onAgentClosed?.(machineId, reason);

@@ -116,6 +116,7 @@ export function createBrowserWsRoutes(deps: BrowserWsDeps): FastifyPluginAsync {
 					t: "welcome",
 					protocolVersion: PROTOCOL_VERSION,
 					user: { name: session.sub },
+					epoch: relay.epoch,
 				});
 				client.send({ t: "machines", machines: registry.listViews() });
 				relay.addBrowser(client);

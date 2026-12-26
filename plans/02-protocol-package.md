@@ -216,7 +216,7 @@ export const BrowserToServerFrameSchema = z.discriminatedUnion("t", [
   z.object({ t: z.literal("ping"), ts: z.number() }),
 ]);
 export const ServerToBrowserFrameSchema = z.discriminatedUnion("t", [
-  z.object({ t: z.literal("welcome"), protocolVersion: z.string(), user: z.object({ name: z.string() }) }),
+  z.object({ t: z.literal("welcome"), protocolVersion: z.string(), user: z.object({ name: z.string() }), epoch: z.string().optional() }),
   z.object({ t: z.literal("machines"), machines: z.array(MachineViewSchema) }),
   z.object({ t: z.literal("reply"), id: z.string(), ok: z.literal(true), result: z.unknown() }),
   z.object({ t: z.literal("reply"), id: z.string(), ok: z.literal(false), error: z.object({ code: z.string(), message: z.string() }) }),
