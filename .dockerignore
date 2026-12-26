@@ -9,6 +9,8 @@ plans
 *.md
 !README.md
 .env
+.env.*
+!.env.example
 *.log
 *.tsbuildinfo
 .vscode

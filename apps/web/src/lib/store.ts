@@ -1,0 +1,709 @@
+import type {
+	ApprovalRequestView,
+	ChatEvent,
+	ChatMessage,
+	MachineView,
+	ProviderCatalogItem,
+	ProviderModelView,
+	SendParams,
+	ServerToBrowserFrame,
+	SessionSummary,
+	StartSessionParams,
+} from "@cline-remote/protocol";
+import { create } from "zustand";
+import { api, HttpError } from "../api/http";
+import { BrowserSocket, type SocketStatus } from "../api/socket";
+import { applyChatEvent, type ChatState, emptyChatState, hydrate } from "./chat-reducer";
+
+/** A pending tool-approval request as shown by the UI (across all machines). */
+export interface PendingApproval {
+	machineId: string;
+	approvalId: string;
+	sessionId: string;
+	request: ApprovalRequestView;
+	requestedAt: number;
+	expiresAt: number;
+}
+
+/** Everything `sessions.create` needs besides `prompt` and `mode`. */
+export type SendConfig = Omit<StartSessionParams, "prompt" | "mode">;
+
+export type SendMode = StartSessionParams["mode"];
+
+export type ToastLevel = "info" | "warn" | "error";
+
+/** A transient UI notification (server `notify` frames and local action errors). */
+export interface Toast {
+	id: string;
+	level: ToastLevel;
+	text: string;
+	/** Errors stay until dismissed; other toasts auto-dismiss after 6 s. */
+	persistent?: boolean;
+}
+
+/** Provider/model catalog for one machine (drives the composer controls). */
+export interface ProviderCatalogState {
+	status: "idle" | "loading" | "loaded" | "error";
+	providers: ProviderCatalogItem[];
+	lastUsed?: { providerId?: string; modelId?: string };
+	error?: string;
+}
+
+export interface AppActions {
+	boot(): Promise<void>;
+	login(password: string): Promise<void>;
+	logout(): Promise<void>;
+	selectMachine(id: string): Promise<void>;
+	refreshMachines(): Promise<void>;
+	refreshSessions(machineId: string): Promise<void>;
+	selectSession(machineId: string, sessionId: string): Promise<void>;
+	newSession(): void;
+	send(mode: SendMode, prompt: string, config: SendConfig): Promise<void>;
+	abort(): Promise<void>;
+	stopSession(): Promise<void>;
+	deleteSession(sessionId: string): Promise<void>;
+	respondApproval(approvalId: string, approved: boolean, reason?: string): Promise<void>;
+	loadCatalog(machineId: string, force?: boolean): Promise<void>;
+	loadModels(machineId: string, providerId: string): Promise<ProviderModelView[]>;
+	pushToast(level: ToastLevel, text: string): void;
+	dismissToast(id: string): void;
+	clearError(): void;
+}
+
+export interface AppState {
+	auth: { status: "unknown" | "authed" | "anon"; user?: { name: string } };
+	socketStatus: SocketStatus;
+	machines: MachineView[];
+	selectedMachineId?: string;
+	sessionsByMachine: Record<string, SessionSummary[]>;
+	activeSessionId?: string;
+	chat: ChatState;
+	approvals: PendingApproval[];
+	toasts: Toast[];
+	catalogByMachine: Record<string, ProviderCatalogState>;
+	/** Incremented by `newSession()` so the composer can grab focus. */
+	composerFocusNonce: number;
+	actions: AppActions;
+}
+
+let socketInstance: BrowserSocket | undefined;
+let bootPromise: Promise<void> | undefined;
+let reconnectCheckTimer: ReturnType<typeof setTimeout> | undefined;
+let localMessageCounter = 0;
+let toastCounter = 0;
+let lastSeqBySession = new Map<string, number>();
+
+interface HydratingSession {
+	machineId: string;
+	sessionId: string;
+	events: Array<{ seq: number; event: ChatEvent }>;
+}
+
+/** While a session is being hydrated, incoming events are buffered instead of applied. */
+let hydrating: HydratingSession | undefined;
+
+function sessionKey(machineId: string, sessionId: string): string {
+	return `${machineId}\u0000${sessionId}`;
+}
+
+function getSocket(): BrowserSocket {
+	if (!socketInstance) {
+		socketInstance = new BrowserSocket({ onFrame: handleFrame, onStatus: handleSocketStatus });
+	}
+	return socketInstance;
+}
+
+function toMessage(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
+
+function createUserMessage(text: string): ChatMessage {
+	localMessageCounter += 1;
+	return {
+		id: `local_${Date.now().toString(36)}_${localMessageCounter}`,
+		role: "user",
+		text,
+		createdAt: Date.now(),
+	};
+}
+
+function addToast(level: ToastLevel, text: string): void {
+	toastCounter += 1;
+	const toast: Toast = {
+		id: `t_${Date.now().toString(36)}_${toastCounter}`,
+		level,
+		text,
+		...(level === "error" ? { persistent: true } : {}),
+	};
+	useAppStore.setState((state) => ({ toasts: [...state.toasts, toast] }));
+}
+
+function clearReconnectCheck(): void {
+	if (reconnectCheckTimer !== undefined) {
+		clearTimeout(reconnectCheckTimer);
+		reconnectCheckTimer = undefined;
+	}
+}
+
+function resetToAnon(): void {
+	clearReconnectCheck();
+	lastSeqBySession = new Map();
+	hydrating = undefined;
+	useAppStore.setState({
+		auth: { status: "anon" },
+		machines: [],
+		selectedMachineId: undefined,
+		sessionsByMachine: {},
+		activeSessionId: undefined,
+		chat: emptyChatState(),
+		approvals: [],
+		toasts: [],
+		catalogByMachine: {},
+	});
+}
+
+/** Applies a fresh machine list; resets stale error catalogs when a machine comes online. */
+function applyMachines(machines: MachineView[]): void {
+	const current = useAppStore.getState();
+	const previous = new Map(current.machines.map((machine) => [machine.id, machine]));
+	const catalogByMachine = { ...current.catalogByMachine };
+	for (const machine of machines) {
+		const wasOnline = previous.get(machine.id)?.online ?? false;
+		const stale = catalogByMachine[machine.id];
+		if (machine.online && !wasOnline && stale?.status === "error") {
+			catalogByMachine[machine.id] = { status: "idle", providers: [] };
+		}
+	}
+	const selectedGone =
+		current.selectedMachineId !== undefined &&
+		!machines.some((machine) => machine.id === current.selectedMachineId);
+	if (selectedGone) {
+		useAppStore.setState({
+			machines,
+			catalogByMachine,
+			selectedMachineId: undefined,
+			activeSessionId: undefined,
+			chat: emptyChatState(),
+		});
+		return;
+	}
+	useAppStore.setState({ machines, catalogByMachine });
+}
+
+const SESSION_STATUS_EVENTS: ReadonlySet<ChatEvent["type"]> = new Set<ChatEvent["type"]>([
+	"session.status",
+	"turn.done",
+	"turn.error",
+	"session.ended",
+]);
+
+/** Keeps `SessionSummary.status`/`updatedAt` in sync for status-bearing session events. */
+function patchSessionFromEvent(
+	sessionsByMachine: Record<string, SessionSummary[]>,
+	machineId: string,
+	sessionId: string,
+	event: ChatEvent,
+): Record<string, SessionSummary[]> | undefined {
+	if (!SESSION_STATUS_EVENTS.has(event.type)) return undefined;
+	const sessions = sessionsByMachine[machineId];
+	if (!sessions) return undefined;
+	const index = sessions.findIndex((session) => session.sessionId === sessionId);
+	const current = index >= 0 ? sessions[index] : undefined;
+	if (!current) return undefined;
+	let status = current.status;
+	switch (event.type) {
+		case "session.status":
+			status = event.status;
+			break;
+		case "turn.done":
+			status = "idle";
+			break;
+		case "turn.error":
+			status = "error";
+			break;
+		case "session.ended":
+			status = "completed";
+			break;
+		default:
+			break;
+	}
+	const next: SessionSummary = { ...current, status, updatedAt: Date.now() };
+	return {
+		...sessionsByMachine,
+		[machineId]: [...sessions.slice(0, index), next, ...sessions.slice(index + 1)],
+	};
+}
+
+function handleFrame(frame: ServerToBrowserFrame): void {
+	switch (frame.t) {
+		case "welcome": {
+			const state = useAppStore.getState();
+			if (state.auth.status === "authed") {
+				useAppStore.setState({ auth: { status: "authed", user: frame.user } });
+			}
+			return;
+		}
+		case "machines":
+			applyMachines(frame.machines);
+			return;
+		case "session.event": {
+			if (
+				hydrating &&
+				hydrating.machineId === frame.machineId &&
+				hydrating.sessionId === frame.sessionId
+			) {
+				hydrating.events.push({ seq: frame.seq, event: frame.event });
+			} else {
+				const key = sessionKey(frame.machineId, frame.sessionId);
+				const prev = lastSeqBySession.get(key) ?? 0;
+				if (frame.seq > prev) {
+					lastSeqBySession.set(key, frame.seq);
+					const latest = useAppStore.getState();
+					if (
+						latest.selectedMachineId === frame.machineId &&
+						latest.activeSessionId === frame.sessionId
+					) {
+						useAppStore.setState({ chat: applyChatEvent(latest.chat, frame.event) });
+					}
+				}
+			}
+			const latest = useAppStore.getState();
+			const sessionsByMachine = patchSessionFromEvent(
+				latest.sessionsByMachine,
+				frame.machineId,
+				frame.sessionId,
+				frame.event,
+			);
+			if (sessionsByMachine) useAppStore.setState({ sessionsByMachine });
+			return;
+		}
+		case "approval.requested": {
+			const latest = useAppStore.getState();
+			if (latest.approvals.some((approval) => approval.approvalId === frame.approvalId)) return;
+			useAppStore.setState({
+				approvals: [
+					...latest.approvals,
+					{
+						machineId: frame.machineId,
+						approvalId: frame.approvalId,
+						sessionId: frame.sessionId,
+						request: frame.request,
+						requestedAt: frame.requestedAt,
+						expiresAt: frame.expiresAt,
+					},
+				],
+			});
+			return;
+		}
+		case "approval.resolved": {
+			const latest = useAppStore.getState();
+			const existing = latest.approvals.find(
+				(approval) => approval.approvalId === frame.approvalId,
+			);
+			// Our own decisions are removed optimistically in `respondApproval`, so a pending
+			// entry here means another browser (or the agent/timeout) resolved it.
+			if (!existing) return;
+			useAppStore.setState({
+				approvals: latest.approvals.filter((approval) => approval.approvalId !== frame.approvalId),
+			});
+			if (frame.approved) {
+				addToast(
+					"info",
+					frame.resolvedBy === "agent" ? "Approved by the agent." : "Approved by another session.",
+				);
+			} else if (frame.resolvedBy === "agent") {
+				addToast(
+					"warn",
+					frame.reason !== undefined && frame.reason.length > 0
+						? `Rejected by the agent: ${frame.reason}`
+						: "Rejected by the agent.",
+				);
+			} else if (frame.reason === "expired") {
+				addToast("warn", "Approval request expired.");
+			} else if (frame.reason !== undefined && frame.reason.length > 0) {
+				addToast("warn", `Rejected by another session: ${frame.reason}`);
+			} else {
+				addToast("warn", "Rejected by another session.");
+			}
+			return;
+		}
+		case "notify":
+			addToast(frame.level, frame.text);
+			return;
+		case "error":
+			addToast("error", frame.message);
+			return;
+		default:
+			return;
+	}
+}
+
+function handleSocketStatus(status: SocketStatus): void {
+	useAppStore.setState({ socketStatus: status });
+	if (status === "closed") void revalidateAfterClose();
+}
+
+function scheduleReconnectCheck(): void {
+	clearReconnectCheck();
+	reconnectCheckTimer = setTimeout(() => {
+		reconnectCheckTimer = undefined;
+		const state = useAppStore.getState();
+		if (state.auth.status !== "authed") return;
+		if (state.socketStatus !== "closed") return;
+		getSocket().connect();
+	}, 2_000);
+}
+
+/**
+ * Called when the socket reports `closed` (a close before the first `welcome`, e.g. an expired
+ * cookie). Re-checks `/api/auth/me`: 401 → back to the login screen; otherwise the server may have
+ * restarted, so retry the connection shortly.
+ */
+async function revalidateAfterClose(): Promise<void> {
+	if (useAppStore.getState().auth.status !== "authed") return;
+	try {
+		const me = await api.me();
+		if (useAppStore.getState().auth.status !== "authed") return;
+		useAppStore.setState({ auth: { status: "authed", user: me.user } });
+	} catch (error) {
+		if (error instanceof HttpError && error.status === 401) {
+			getSocket().disconnect();
+			resetToAnon();
+			return;
+		}
+	}
+	scheduleReconnectCheck();
+}
+
+async function loadSessions(machineId: string): Promise<void> {
+	try {
+		const result = await getSocket().command<{ sessions: SessionSummary[] }>(
+			machineId,
+			"sessions.list",
+			{ limit: 50 },
+		);
+		useAppStore.setState((state) => ({
+			sessionsByMachine: { ...state.sessionsByMachine, [machineId]: result.sessions },
+		}));
+	} catch (error) {
+		console.warn(`Failed to load sessions for ${machineId}: ${toMessage(error)}`);
+	}
+}
+
+async function loadCatalogFor(machineId: string, force: boolean): Promise<void> {
+	const existing = useAppStore.getState().catalogByMachine[machineId];
+	if (!force && (existing?.status === "loading" || existing?.status === "loaded")) return;
+	useAppStore.setState((state) => ({
+		catalogByMachine: {
+			...state.catalogByMachine,
+			[machineId]: { status: "loading", providers: [] },
+		},
+	}));
+	try {
+		const result = await getSocket().command<{
+			providers: ProviderCatalogItem[];
+			lastUsed?: { providerId?: string; modelId?: string };
+		}>(machineId, "providers.catalog", {});
+		useAppStore.setState((state) => ({
+			catalogByMachine: {
+				...state.catalogByMachine,
+				[machineId]: {
+					status: "loaded",
+					providers: result.providers,
+					...(result.lastUsed !== undefined ? { lastUsed: result.lastUsed } : {}),
+				},
+			},
+		}));
+	} catch (error) {
+		useAppStore.setState((state) => ({
+			catalogByMachine: {
+				...state.catalogByMachine,
+				[machineId]: { status: "error", providers: [], error: toMessage(error) },
+			},
+		}));
+	}
+}
+
+async function connectAndLoad(): Promise<void> {
+	const socket = getSocket();
+	socket.connect();
+	try {
+		const { machines } = await api.listMachines();
+		useAppStore.setState({ machines });
+	} catch (error) {
+		if (error instanceof HttpError && error.status === 401) {
+			socket.disconnect();
+			resetToAnon();
+		}
+	}
+}
+
+async function doBoot(): Promise<void> {
+	try {
+		const me = await api.me();
+		useAppStore.setState({ auth: { status: "authed", user: me.user } });
+	} catch {
+		useAppStore.setState({ auth: { status: "anon" } });
+		return;
+	}
+	await connectAndLoad();
+}
+
+export const useAppStore = create<AppState>()((set, get) => ({
+	auth: { status: "unknown" },
+	socketStatus: "idle",
+	machines: [],
+	sessionsByMachine: {},
+	chat: emptyChatState(),
+	approvals: [],
+	toasts: [],
+	catalogByMachine: {},
+	composerFocusNonce: 0,
+	actions: {
+		boot: () => {
+			if (!bootPromise) bootPromise = doBoot();
+			return bootPromise;
+		},
+
+		login: async (password) => {
+			const { user } = await api.login(password);
+			set({ auth: { status: "authed", user } });
+			await connectAndLoad();
+		},
+
+		logout: async () => {
+			try {
+				await api.logout();
+			} catch {
+				// Best effort: logging out locally must work even if the server is unreachable.
+			}
+			clearReconnectCheck();
+			getSocket().disconnect();
+			resetToAnon();
+		},
+
+		selectMachine: async (id) => {
+			const previous = get().selectedMachineId;
+			const socket = getSocket();
+			if (previous !== undefined && previous !== id) {
+				const activeSessionId = get().activeSessionId;
+				if (activeSessionId !== undefined) socket.unsubscribe(previous, activeSessionId);
+				socket.unsubscribe(previous);
+			}
+			set({ selectedMachineId: id, activeSessionId: undefined, chat: emptyChatState() });
+			socket.subscribe(id);
+			await loadSessions(id);
+		},
+
+		refreshMachines: async () => {
+			try {
+				const { machines } = await api.listMachines();
+				applyMachines(machines);
+			} catch (error) {
+				if (error instanceof HttpError && error.status === 401) {
+					getSocket().disconnect();
+					resetToAnon();
+				}
+				throw error;
+			}
+		},
+
+		refreshSessions: (machineId) => loadSessions(machineId),
+
+		selectSession: async (machineId, sessionId) => {
+			const socket = getSocket();
+			const before = get();
+			if (before.selectedMachineId !== machineId) {
+				if (before.selectedMachineId !== undefined && before.activeSessionId !== undefined) {
+					socket.unsubscribe(before.selectedMachineId, before.activeSessionId);
+				}
+				set({ selectedMachineId: machineId });
+				socket.subscribe(machineId);
+				void loadSessions(machineId);
+			} else if (before.activeSessionId !== undefined && before.activeSessionId !== sessionId) {
+				socket.unsubscribe(machineId, before.activeSessionId);
+			}
+
+			const key = sessionKey(machineId, sessionId);
+			lastSeqBySession.set(key, 0);
+			hydrating = { machineId, sessionId, events: [] };
+			set({
+				selectedMachineId: machineId,
+				activeSessionId: sessionId,
+				chat: emptyChatState(),
+			});
+
+			let result: { messages: ChatMessage[] } | undefined;
+			let hydrateError: string | undefined;
+			try {
+				result = await socket.command<{ messages: ChatMessage[] }>(machineId, "sessions.messages", {
+					sessionId,
+				});
+			} catch (error) {
+				hydrateError = toMessage(error);
+			}
+			const buffered =
+				hydrating && hydrating.machineId === machineId && hydrating.sessionId === sessionId
+					? hydrating.events
+					: [];
+			hydrating = undefined;
+			const latest = get();
+			if (latest.selectedMachineId !== machineId || latest.activeSessionId !== sessionId) return;
+
+			if (!result) {
+				set({
+					chat: { ...emptyChatState(), lastError: hydrateError ?? "Failed to load session." },
+				});
+				socket.subscribe(machineId, sessionId);
+				return;
+			}
+
+			const { messages } = result;
+			if (messages.length === 0) {
+				// No persisted transcript: replay the relay's event buffer for this session.
+				lastSeqBySession.set(key, 0);
+				set({ chat: hydrate([]) });
+				socket.subscribe(machineId, sessionId, { [sessionId]: 0 });
+				return;
+			}
+
+			let chat = hydrate(messages);
+			let maxSeq = 0;
+			for (const bufferedEvent of buffered) {
+				chat = applyChatEvent(chat, bufferedEvent.event);
+				if (bufferedEvent.seq > maxSeq) maxSeq = bufferedEvent.seq;
+			}
+			lastSeqBySession.set(key, maxSeq);
+			set({ chat });
+			socket.subscribe(machineId, sessionId);
+		},
+
+		newSession: () => {
+			set({
+				activeSessionId: undefined,
+				chat: emptyChatState(),
+				composerFocusNonce: get().composerFocusNonce + 1,
+			});
+		},
+
+		send: async (mode, prompt, config) => {
+			const state = get();
+			const machineId = state.selectedMachineId;
+			const text = prompt.trim();
+			if (!machineId) throw new Error("No machine selected.");
+			if (text.length === 0) return;
+			const socket = getSocket();
+			const userMessage = createUserMessage(text);
+
+			if (state.activeSessionId !== undefined) {
+				const sessionId = state.activeSessionId;
+				set({
+					chat: {
+						...state.chat,
+						messages: [...state.chat.messages, userMessage],
+						streaming: true,
+						lastError: undefined,
+					},
+				});
+				const params: SendParams = { sessionId, prompt: text, mode };
+				try {
+					await socket.command<{ accepted: true }>(machineId, "sessions.send", params);
+				} catch (error) {
+					set({ chat: { ...get().chat, streaming: false, lastError: toMessage(error) } });
+					throw error;
+				}
+				return;
+			}
+
+			const params: StartSessionParams = { prompt: text, mode, ...config };
+			try {
+				const result = await socket.command<{ sessionId: string }>(
+					machineId,
+					"sessions.create",
+					params,
+				);
+				lastSeqBySession.set(sessionKey(machineId, result.sessionId), 0);
+				set({
+					activeSessionId: result.sessionId,
+					chat: { messages: [userMessage], streaming: true },
+				});
+				socket.subscribe(machineId, result.sessionId);
+				void loadSessions(machineId);
+			} catch (error) {
+				set({ chat: { ...get().chat, lastError: toMessage(error) } });
+				throw error;
+			}
+		},
+
+		abort: async () => {
+			const state = get();
+			if (!state.selectedMachineId || !state.activeSessionId) return;
+			try {
+				await getSocket().command(state.selectedMachineId, "sessions.abort", {
+					sessionId: state.activeSessionId,
+				});
+			} catch (error) {
+				set({ chat: { ...get().chat, lastError: toMessage(error) } });
+			}
+		},
+
+		stopSession: async () => {
+			const state = get();
+			if (!state.selectedMachineId || !state.activeSessionId) return;
+			try {
+				await getSocket().command(state.selectedMachineId, "sessions.stop", {
+					sessionId: state.activeSessionId,
+				});
+				set({ chat: { ...get().chat, streaming: false } });
+			} catch (error) {
+				set({ chat: { ...get().chat, lastError: toMessage(error) } });
+			}
+		},
+
+		deleteSession: async (sessionId) => {
+			const state = get();
+			const machineId = state.selectedMachineId;
+			if (!machineId) throw new Error("No machine selected.");
+			await getSocket().command(machineId, "sessions.delete", { sessionId });
+			const latest = get();
+			if (latest.selectedMachineId === machineId && latest.activeSessionId === sessionId) {
+				set({ activeSessionId: undefined, chat: emptyChatState() });
+			}
+			getSocket().unsubscribe(machineId, sessionId);
+			lastSeqBySession.delete(sessionKey(machineId, sessionId));
+			await loadSessions(machineId);
+		},
+
+		respondApproval: async (approvalId, approved, reason) => {
+			const approval = get().approvals.find((item) => item.approvalId === approvalId);
+			if (!approval) return;
+			getSocket().respondApproval(approval.machineId, approvalId, approved, reason);
+			set({
+				approvals: get().approvals.filter((item) => item.approvalId !== approvalId),
+			});
+		},
+
+		loadCatalog: (machineId, force = false) => loadCatalogFor(machineId, force),
+
+		loadModels: async (machineId, providerId) => {
+			const result = await getSocket().command<{ models: ProviderModelView[] }>(
+				machineId,
+				"providers.models",
+				{ providerId },
+			);
+			return result.models;
+		},
+
+		pushToast: (level, text) => addToast(level, text),
+
+		dismissToast: (id) => {
+			set({ toasts: get().toasts.filter((toast) => toast.id !== id) });
+		},
+
+		clearError: () => {
+			const chat = get().chat;
+			if (chat.lastError === undefined) return;
+			set({ chat: { ...chat, lastError: undefined } });
+		},
+	},
+}));

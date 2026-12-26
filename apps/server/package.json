@@ -1,6 +1,6 @@
 {
 	"name": "@cline-remote/server",
-	"version": "0.0.0",
+	"version": "0.1.0",
 	"private": true,
 	"type": "module",
 	"description": "Fastify relay server for cline-remote (browser + agent WebSocket channels, SQLite, static SPA host)",
@@ -19,5 +19,8 @@
 		"fastify": "^5.0.0",
 		"pino": "^9.0.0",
 		"ws": "^8.18.0"
+	},
+	"devDependencies": {
+		"@types/ws": "^8.18.2"
 	}
 }

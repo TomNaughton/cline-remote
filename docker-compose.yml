@@ -1,0 +1,37 @@
+# One-command startup for the cline-remote server:
+#   cp .env.example .env   (set CLINE_REMOTE_ADMIN_PASSWORD)
+#   docker compose up -d --build
+#   curl http://localhost:8080/healthz
+#
+# The server's healthcheck comes from the image (Dockerfile HEALTHCHECK) — not duplicated here.
+services:
+  server:
+    build:
+      context: .
+      target: server
+    image: cline-remote:latest
+    ports:
+      - "8080:8080"
+    environment:
+      # Required: web UI password (compose refuses to start when it is unset).
+      CLINE_REMOTE_ADMIN_PASSWORD: ${CLINE_REMOTE_ADMIN_PASSWORD:?set CLINE_REMOTE_ADMIN_PASSWORD in .env}
+      # Public URL shown in pairing commands; https:// also marks the session cookie Secure.
+      CLINE_REMOTE_PUBLIC_URL: ${CLINE_REMOTE_PUBLIC_URL:-}
+      # Cookie signing secret; when empty, a random one is generated and persisted in /data.
+      CLINE_REMOTE_SESSION_SECRET: ${CLINE_REMOTE_SESSION_SECRET:-}
+      CLINE_REMOTE_APPROVAL_TIMEOUT_MS: ${CLINE_REMOTE_APPROVAL_TIMEOUT_MS:-600000}
+      CLINE_REMOTE_TRUST_PROXY: ${CLINE_REMOTE_TRUST_PROXY:-}
+      CLINE_REMOTE_COOKIE_SECURE: ${CLINE_REMOTE_COOKIE_SECURE:-}
+      # Direct TLS termination: mount the PEM files and point these at the paths inside the container.
+      # CLINE_REMOTE_TLS_CERT: /certs/fullchain.pem
+      # CLINE_REMOTE_TLS_KEY: /certs/privkey.pem
+      CLINE_REMOTE_TLS_CERT: ${CLINE_REMOTE_TLS_CERT:-}
+      CLINE_REMOTE_TLS_KEY: ${CLINE_REMOTE_TLS_KEY:-}
+      CLINE_REMOTE_LOG_LEVEL: ${CLINE_REMOTE_LOG_LEVEL:-info}
+    volumes:
+      # SQLite database + persisted session secret. CLINE_REMOTE_DATA_DIR stays /data (image default).
+      - cline-remote-data:/data
+    restart: unless-stopped
+
+volumes:
+  cline-remote-data:

@@ -1,0 +1,63 @@
+import { useEffect } from "react";
+import { type Toast, useAppStore } from "../lib/store";
+
+const TOAST_STYLES: Record<Toast["level"], string> = {
+	info: "border-sky-800 bg-sky-950/95 text-sky-200",
+	warn: "border-amber-700/70 bg-amber-950/95 text-amber-200",
+	error: "border-red-900 bg-red-950/95 text-red-200",
+};
+
+const AUTO_DISMISS_MS = 6_000;
+
+function ToastItem({ toast }: { toast: Toast }) {
+	const dismiss = useAppStore((state) => state.actions.dismissToast);
+
+	useEffect(() => {
+		if (toast.persistent) return;
+		const timer = setTimeout(() => dismiss(toast.id), AUTO_DISMISS_MS);
+		return () => clearTimeout(timer);
+	}, [toast.id, toast.persistent, dismiss]);
+
+	return (
+		<div
+			role={toast.level === "error" ? "alert" : "status"}
+			className={`pointer-events-auto flex items-start gap-2 rounded-lg border px-3 py-2 text-sm shadow-xl ${TOAST_STYLES[toast.level]}`}
+		>
+			<p className="min-w-0 flex-1 break-words">{toast.text}</p>
+			<button
+				type="button"
+				aria-label="Dismiss notification"
+				onClick={() => dismiss(toast.id)}
+				className="shrink-0 rounded p-0.5 text-current opacity-70 hover:opacity-100"
+			>
+				<svg
+					viewBox="0 0 24 24"
+					width="14"
+					height="14"
+					fill="none"
+					stroke="currentColor"
+					strokeWidth="2"
+					aria-hidden="true"
+				>
+					<path d="M6 6l12 12M18 6L6 18" />
+				</svg>
+			</button>
+		</div>
+	);
+}
+
+/** Fixed stack of transient notifications (server `notify`/`error` frames and local errors). */
+export function Toasts() {
+	const toasts = useAppStore((state) => state.toasts);
+	if (toasts.length === 0) return null;
+	return (
+		<div
+			aria-live="polite"
+			className="pointer-events-none fixed bottom-4 right-4 z-[70] flex w-[calc(100vw-2rem)] max-w-sm flex-col gap-2"
+		>
+			{toasts.map((toast) => (
+				<ToastItem key={toast.id} toast={toast} />
+			))}
+		</div>
+	);
+}

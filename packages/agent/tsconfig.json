@@ -2,7 +2,13 @@
 	"extends": "../../tsconfig.base.json",
 	"compilerOptions": {
 		"rootDir": "src",
-		"outDir": "dist"
+		"outDir": "dist",
+		"paths": {},
+		// `@cline/core`'s published `.d.ts` files use directory re-exports (`export * from "./hub"`)
+		// that NodeNext resolution cannot follow; bundler resolution reads them correctly while the
+		// emitted JS stays standard ESM (all relative specifiers already carry `.js` extensions).
+		"module": "ESNext",
+		"moduleResolution": "Bundler"
 	},
 	"include": ["src"]
 }

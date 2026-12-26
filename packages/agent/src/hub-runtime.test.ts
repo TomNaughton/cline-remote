@@ -1,0 +1,837 @@
+import type { CoreSessionEvent, ToolApprovalRequest, ToolApprovalResult } from "@cline/core";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+	ClineHubRuntime,
+	type ClineHubRuntimeOptions,
+	HubUnavailableError,
+} from "./hub-runtime.js";
+import { createAgentLogger } from "./logger.js";
+import { makeApprovalRequest, plainTextHistory } from "./test/fixtures.js";
+
+const coreMock = vi.hoisted(() => {
+	const clineCoreCreate = vi.fn();
+	const ensureDetachedHubServer = vi.fn();
+	const probeHubServer = vi.fn();
+	const resolveCompatibleLocalHubUrl = vi.fn();
+	const readHubDiscovery = vi.fn();
+	const resolveProductionHubOwnerContext = vi.fn(() => ({
+		ownerId: "hub-production",
+		discoveryPath: "/tmp/prod-discovery.json",
+	}));
+	const resolveSharedHubOwnerContext = vi.fn(() => ({
+		ownerId: "shared:cline",
+		discoveryPath: "/tmp/shared-discovery.json",
+	}));
+	const listLocalProviders = vi.fn();
+	const getLocalProviderModels = vi.fn();
+	const normalizeHubWebSocketUrl = vi.fn((url: string) =>
+		url.trim().replace(/\/+$/, "").replace(/^http/i, "ws"),
+	);
+	const uiClients: Array<{
+		options: unknown;
+		connect: ReturnType<typeof vi.fn>;
+		close: ReturnType<typeof vi.fn>;
+		subscribeUI: ReturnType<typeof vi.fn>;
+	}> = [];
+	const providerSettings: Array<{
+		options: unknown;
+		getLastUsedProviderSettings: ReturnType<typeof vi.fn>;
+		getProviderConfig: ReturnType<typeof vi.fn>;
+	}> = [];
+	let lastUsedProviderSettings: { provider: string; model?: string } | undefined;
+	let providerConfig: unknown;
+	return {
+		clineCoreCreate,
+		ensureDetachedHubServer,
+		probeHubServer,
+		resolveCompatibleLocalHubUrl,
+		readHubDiscovery,
+		resolveProductionHubOwnerContext,
+		resolveSharedHubOwnerContext,
+		listLocalProviders,
+		getLocalProviderModels,
+		normalizeHubWebSocketUrl,
+		uiClients,
+		providerSettings,
+		getLastUsedProviderSettings: () => lastUsedProviderSettings,
+		setLastUsedProviderSettings: (value: { provider: string; model?: string } | undefined) => {
+			lastUsedProviderSettings = value;
+		},
+		getProviderConfig: () => providerConfig,
+		setProviderConfig: (value: unknown) => {
+			providerConfig = value;
+		},
+	};
+});
+
+vi.mock("@cline/core", () => {
+	class HubUIClient {
+		options: unknown;
+		connect = vi.fn(async () => undefined);
+		close = vi.fn();
+		subscribeUI = vi.fn((_handlers: unknown) => vi.fn());
+		constructor(options: unknown) {
+			this.options = options;
+			coreMock.uiClients.push(this);
+		}
+	}
+	class ProviderSettingsManager {
+		options: unknown;
+		getLastUsedProviderSettings = vi.fn(() => coreMock.getLastUsedProviderSettings());
+		getProviderConfig = vi.fn(() => coreMock.getProviderConfig());
+		constructor(options?: unknown) {
+			this.options = options;
+			coreMock.providerSettings.push(this);
+		}
+	}
+	return {
+		ClineCore: { create: coreMock.clineCoreCreate },
+		CORE_BUILD_VERSION: "0.2.3-test",
+		HubUIClient,
+		ProviderSettingsManager,
+		ensureDetachedHubServer: coreMock.ensureDetachedHubServer,
+		probeHubServer: coreMock.probeHubServer,
+		readHubDiscovery: coreMock.readHubDiscovery,
+		resolveCompatibleLocalHubUrl: coreMock.resolveCompatibleLocalHubUrl,
+		resolveProductionHubOwnerContext: coreMock.resolveProductionHubOwnerContext,
+		resolveSharedHubOwnerContext: coreMock.resolveSharedHubOwnerContext,
+		listLocalProviders: coreMock.listLocalProviders,
+		getLocalProviderModels: coreMock.getLocalProviderModels,
+		normalizeHubWebSocketUrl: coreMock.normalizeHubWebSocketUrl,
+	};
+});
+const silentLogger = createAgentLogger("error", () => {});
+
+/** Launcher stub: built-in spawn available (default pre-fix behaviour) unless a test overrides it. */
+function makeLauncher(builtIn: boolean, spawnImpl?: () => Promise<void>) {
+	return {
+		builtInSpawnAvailable: () => builtIn,
+		spawn: vi.fn(spawnImpl ?? (async () => undefined)),
+	};
+}
+
+function createFakeCline() {
+	const listeners = new Set<(event: CoreSessionEvent) => void>();
+	return {
+		listeners,
+		subscribe: vi.fn((listener: (event: CoreSessionEvent) => void) => {
+			listeners.add(listener);
+			return () => {
+				listeners.delete(listener);
+			};
+		}),
+		start: vi.fn(async (_input: unknown) => ({ sessionId: "sess-1" })),
+		send: vi.fn(async (_input: unknown) => undefined),
+		abort: vi.fn(async (_sessionId: string) => undefined),
+		stop: vi.fn(async (_sessionId: string) => undefined),
+		delete: vi.fn(async (_sessionId: string) => true),
+		update: vi.fn(async (_sessionId: string, _updates: unknown) => ({ updated: true })),
+		get: vi.fn(
+			async (_sessionId: string): Promise<Record<string, unknown> | undefined> => undefined,
+		),
+		listHistory: vi.fn(async (_options?: unknown): Promise<Record<string, unknown>[]> => []),
+		readMessages: vi.fn(async (_sessionId: string): Promise<unknown[]> => []),
+		dispose: vi.fn(async () => undefined),
+		emit: (event: CoreSessionEvent): void => {
+			for (const listener of listeners) listener(event);
+		},
+	};
+}
+
+type FakeCline = ReturnType<typeof createFakeCline>;
+
+interface RuntimeHarness {
+	runtime: ClineHubRuntime;
+	fakeCline: FakeCline;
+}
+
+async function createRuntimeHarness(
+	options: Partial<ClineHubRuntimeOptions> = {},
+): Promise<RuntimeHarness> {
+	const fakeCline = createFakeCline();
+	coreMock.clineCoreCreate.mockResolvedValue(fakeCline);
+	coreMock.ensureDetachedHubServer.mockResolvedValue({
+		url: "ws://127.0.0.1:25463/hub",
+		authToken: "hub-token",
+	});
+	const runtime = await ClineHubRuntime.create({
+		workspaceRoot: "/repo",
+		spawnHub: true,
+		displayName: "test-display",
+		logger: silentLogger,
+		launcher: makeLauncher(true),
+		...options,
+	});
+	return { runtime, fakeCline };
+}
+
+interface CoreCreateOptions {
+	capabilities: {
+		requestToolApproval: (request: ToolApprovalRequest) => Promise<ToolApprovalResult>;
+	};
+	clientName: string;
+	backendMode: string;
+	hub: Record<string, unknown>;
+}
+
+function createOptionsOf(mock: ReturnType<typeof vi.fn>): CoreCreateOptions {
+	const options = mock.mock.calls[mock.mock.calls.length - 1]?.[0];
+	if (typeof options !== "object" || options === null) throw new Error("missing create options");
+	return options as CoreCreateOptions;
+}
+
+function firstArgOf(mock: ReturnType<typeof vi.fn>): Record<string, unknown> {
+	const value = mock.mock.calls[0]?.[0];
+	if (typeof value !== "object" || value === null) throw new Error("missing argument");
+	return value as Record<string, unknown>;
+}
+
+describe("ClineHubRuntime", () => {
+	const originalDataDir = process.env.CLINE_DATA_DIR;
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		coreMock.probeHubServer.mockReset();
+		coreMock.uiClients.length = 0;
+		coreMock.providerSettings.length = 0;
+		coreMock.setLastUsedProviderSettings(undefined);
+		coreMock.setProviderConfig(undefined);
+		coreMock.resolveProductionHubOwnerContext.mockReturnValue({
+			ownerId: "hub-production",
+			discoveryPath: "/tmp/prod-discovery.json",
+		});
+		coreMock.resolveSharedHubOwnerContext.mockReturnValue({
+			ownerId: "shared:cline",
+			discoveryPath: "/tmp/shared-discovery.json",
+		});
+	});
+
+	afterEach(() => {
+		if (originalDataDir === undefined) {
+			delete process.env.CLINE_DATA_DIR;
+		} else {
+			process.env.CLINE_DATA_DIR = originalDataDir;
+		}
+	});
+	it("sets CLINE_DATA_DIR before spawning the hub and attaches ClineCore + HubUIClient", async () => {
+		let dataDirSeenBySpawn: string | undefined;
+		coreMock.ensureDetachedHubServer.mockImplementation(async () => {
+			dataDirSeenBySpawn = process.env.CLINE_DATA_DIR;
+			return { url: "ws://127.0.0.1:25463/hub", authToken: "hub-token" };
+		});
+		const fakeCline = createFakeCline();
+		coreMock.clineCoreCreate.mockResolvedValue(fakeCline);
+
+		const runtime = await ClineHubRuntime.create({
+			workspaceRoot: "/repo",
+			dataDir: "/tmp/cline-data",
+			spawnHub: true,
+			displayName: "box",
+			logger: silentLogger,
+			launcher: makeLauncher(true),
+		});
+
+		expect(dataDirSeenBySpawn).toBe("/tmp/cline-data");
+		expect(process.env.CLINE_DATA_DIR).toBe("/tmp/cline-data");
+		expect(coreMock.ensureDetachedHubServer).toHaveBeenCalledWith("/repo");
+
+		const createOptions = createOptionsOf(coreMock.clineCoreCreate);
+		expect(createOptions.clientName).toBe("cline-remote-agent");
+		expect(createOptions.backendMode).toBe("hub");
+		expect(createOptions.hub).toEqual({
+			endpoint: "ws://127.0.0.1:25463/hub",
+			authToken: "hub-token",
+			clientType: "cline-remote-agent",
+			displayName: "box",
+			workspaceRoot: "/repo",
+		});
+		expect(typeof createOptions.capabilities.requestToolApproval).toBe("function");
+		expect(fakeCline.subscribe).toHaveBeenCalledTimes(1);
+
+		const uiClient = coreMock.uiClients[0];
+		expect(uiClient?.options).toEqual({
+			address: "ws://127.0.0.1:25463/hub",
+			authToken: "hub-token",
+			clientType: "cline-remote-agent",
+			displayName: "box",
+		});
+		expect(uiClient?.connect).toHaveBeenCalledTimes(1);
+		expect(uiClient?.subscribeUI).toHaveBeenCalledTimes(1);
+		expect(coreMock.providerSettings[0]?.options).toEqual({ dataDir: "/tmp/cline-data" });
+		expect(runtime.info).toEqual({
+			hubUrl: "ws://127.0.0.1:25463/hub",
+			coreVersion: "0.2.3-test",
+			healthy: true,
+			workspaces: ["/repo"],
+		});
+	});
+
+	it("wires the requestToolApproval capability to the approval handler (fail-closed)", async () => {
+		await createRuntimeHarness();
+		const { capabilities } = createOptionsOf(coreMock.clineCoreCreate);
+		const request = makeApprovalRequest();
+
+		await expect(capabilities.requestToolApproval(request)).resolves.toEqual({
+			approved: false,
+			reason: "No approver configured.",
+		});
+
+		const runtime2 = (await createRuntimeHarness()).runtime;
+		const handler = vi.fn(async (req: ToolApprovalRequest) => ({
+			approved: req.toolName === "read_file",
+			reason: "ok",
+		}));
+		runtime2.setApprovalHandler(handler);
+		const { capabilities: capabilities2 } = createOptionsOf(coreMock.clineCoreCreate);
+		await expect(capabilities2.requestToolApproval(request)).resolves.toEqual({
+			approved: true,
+			reason: "ok",
+		});
+		expect(handler).toHaveBeenCalledWith(request);
+
+		runtime2.setApprovalHandler(async () => {
+			throw new Error("boom");
+		});
+		await expect(capabilities2.requestToolApproval(request)).resolves.toEqual({
+			approved: false,
+			reason: "Approval handler failed: boom",
+		});
+	});
+
+	it("normalizes core session events for subscribers and drops teammate payloads", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness();
+		const received: Array<{ sessionId: string; event: unknown }> = [];
+		const unsubscribe = runtime.subscribe((event) => received.push(event));
+
+		fakeCline.emit({
+			type: "chunk",
+			payload: { sessionId: "s1", stream: "agent", chunk: "hello", ts: 1 },
+		});
+		fakeCline.emit({
+			type: "agent_event",
+			payload: {
+				sessionId: "s1",
+				event: { type: "content_start", contentType: "text", text: "streamed" },
+			},
+		});
+		fakeCline.emit({
+			type: "agent_event",
+			payload: {
+				sessionId: "s1",
+				event: { type: "content_start", contentType: "text", text: "ignored" },
+				teamRole: "teammate",
+			},
+		});
+		fakeCline.emit({ type: "status", payload: { sessionId: "s1", status: "running" } });
+		fakeCline.emit({ type: "ended", payload: { sessionId: "s1", reason: "completed", ts: 2 } });
+		fakeCline.emit({ type: "hook", payload: { sessionId: "s1", hookEventName: "tool_call" } });
+
+		expect(received).toEqual([
+			{ sessionId: "s1", event: { type: "assistant.delta", text: "hello" } },
+			{ sessionId: "s1", event: { type: "assistant.delta", text: "streamed" } },
+			{ sessionId: "s1", event: { type: "session.status", status: "running" } },
+			{ sessionId: "s1", event: { type: "session.ended", reason: "completed" } },
+		]);
+
+		unsubscribe();
+		fakeCline.emit({
+			type: "chunk",
+			payload: { sessionId: "s1", stream: "agent", chunk: "after", ts: 3 },
+		});
+		expect(received).toHaveLength(4);
+	});
+
+	it("emits hub UI notifications with a session id as notice events", async () => {
+		const { runtime } = await createRuntimeHarness();
+		const uiClient = coreMock.uiClients[0];
+		const handlers = uiClient?.subscribeUI.mock.calls[0]?.[0] as
+			| {
+					onNotify?: (payload: { title: string; body: string; sessionId?: string }) => void;
+			  }
+			| undefined;
+		const received: Array<{ sessionId: string; event: unknown }> = [];
+		runtime.subscribe((event) => received.push(event));
+		handlers?.onNotify?.({ title: "Attention", body: "Tool needs approval", sessionId: "s9" });
+		handlers?.onNotify?.({ title: "Global", body: "No session" });
+		expect(received).toEqual([
+			{
+				sessionId: "s9",
+				event: { type: "notice", text: "Attention: Tool needs approval" },
+			},
+		]);
+	});
+	it("starts a session with the web start input and dispatches the initial prompt", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness();
+		const notify = vi.fn();
+		const result = await runtime.startSession(
+			{
+				prompt: "fix it",
+				mode: "act",
+				providerId: "anthropic",
+				modelId: "claude-sonnet-4-5",
+				autoApproveTools: false,
+				reasonLevel: "high",
+				maxIterations: 7,
+			},
+			{ notify },
+		);
+
+		expect(result).toEqual({ sessionId: "sess-1" });
+		expect(notify).not.toHaveBeenCalled();
+		const input = firstArgOf(fakeCline.start);
+		expect(input).toMatchObject({
+			source: "web",
+			interactive: true,
+			toolPolicies: { "*": { autoApprove: false } },
+			sessionMetadata: {
+				source: "web",
+				mode: "act",
+				systemPrompt: "",
+				maxIterations: 7,
+				reasonLevel: "high",
+				autoApproveTools: false,
+			},
+		});
+		expect(input.config).toMatchObject({
+			workspaceRoot: "/repo",
+			cwd: "/repo",
+			providerId: "anthropic",
+			modelId: "claude-sonnet-4-5",
+			mode: "act",
+			thinking: true,
+			reasoningEffort: "high",
+			maxIterations: 7,
+			enableTools: true,
+			enableSpawnAgent: true,
+			enableAgentTeams: false,
+			teamName: "cline-remote",
+			checkpoint: { enabled: true },
+		});
+
+		await vi.waitFor(() =>
+			expect(fakeCline.send).toHaveBeenCalledWith({
+				sessionId: "sess-1",
+				prompt: "fix it",
+				mode: "act",
+			}),
+		);
+	});
+
+	it("notifies and rejects when the hub refuses to start a session", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness();
+		fakeCline.start.mockRejectedValueOnce(new Error("provider not configured"));
+		const notify = vi.fn();
+		await expect(
+			runtime.startSession(
+				{ prompt: "hello", mode: "plan", providerId: "anthropic", modelId: "m" },
+				{ notify },
+			),
+		).rejects.toThrow("provider not configured");
+		expect(notify).toHaveBeenCalledWith("Failed to start session: provider not configured");
+		expect(fakeCline.send).not.toHaveBeenCalled();
+	});
+
+	it("sends messages with optional images and emits turn.error when a turn fails", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness();
+		await runtime.sendMessage({
+			sessionId: "sess-1",
+			prompt: "continue",
+			mode: "act",
+			userImages: ["data:image/png;base64,AAAA"],
+		});
+		expect(fakeCline.send).toHaveBeenCalledWith({
+			sessionId: "sess-1",
+			prompt: "continue",
+			mode: "act",
+			userImages: ["data:image/png;base64,AAAA"],
+		});
+
+		const received: Array<{ sessionId: string; event: unknown }> = [];
+		runtime.subscribe((event) => received.push(event));
+		fakeCline.send.mockRejectedValueOnce(new Error("rate limited"));
+		await expect(
+			runtime.sendMessage({ sessionId: "sess-1", prompt: "again", mode: "act" }),
+		).rejects.toThrow("rate limited");
+		expect(received).toEqual([
+			{ sessionId: "sess-1", event: { type: "turn.error", message: "rate limited" } },
+		]);
+		// No images → the field is omitted from the send input.
+		const lastSend = fakeCline.send.mock.calls[fakeCline.send.mock.calls.length - 1]?.[0] as
+			| Record<string, unknown>
+			| undefined;
+		expect(lastSend).not.toHaveProperty("userImages");
+	});
+	it("maps session history, details and transcript through the protocol vocabulary", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness();
+		const record = {
+			sessionId: "sess-1",
+			status: "idle",
+			provider: "anthropic",
+			model: "claude-sonnet-4-5",
+			workspaceRoot: "/repo",
+			startedAt: "2026-01-01T00:00:00.000Z",
+			updatedAt: "2026-01-01T01:00:00.000Z",
+			prompt: "Ignored because metadata has a title",
+			metadata: {
+				title: "Fix the tests",
+				usage: { inputTokens: 10, outputTokens: 5, totalCost: 0.01 },
+			},
+		};
+		fakeCline.listHistory.mockResolvedValueOnce([record]);
+		fakeCline.get.mockResolvedValueOnce(record);
+		fakeCline.readMessages.mockResolvedValueOnce(plainTextHistory);
+
+		const sessions = await runtime.listSessions(10);
+		expect(fakeCline.listHistory).toHaveBeenCalledWith({ limit: 10 });
+		expect(sessions).toEqual([
+			{
+				sessionId: "sess-1",
+				title: "Fix the tests",
+				status: "idle",
+				providerId: "anthropic",
+				modelId: "claude-sonnet-4-5",
+				workspaceRoot: "/repo",
+				createdAt: Date.parse("2026-01-01T00:00:00.000Z"),
+				updatedAt: Date.parse("2026-01-01T01:00:00.000Z"),
+				usage: { inputTokens: 10, outputTokens: 5, totalCost: 0.01 },
+			},
+		]);
+		expect(await runtime.getSession("sess-1")).toEqual(sessions[0]);
+
+		const messages = await runtime.readMessages("sess-1");
+		expect(messages).toEqual([
+			{ id: "u1", role: "user", text: "Hello", createdAt: 1_000 },
+			{ id: "a1", role: "assistant", text: "Hi there", createdAt: 2_000 },
+		]);
+
+		fakeCline.listHistory.mockResolvedValueOnce([]);
+		await runtime.listSessions();
+		expect(fakeCline.listHistory).toHaveBeenLastCalledWith({ limit: 50 });
+
+		fakeCline.get.mockResolvedValueOnce(undefined);
+		expect(await runtime.getSession("missing")).toBeUndefined();
+
+		fakeCline.listHistory.mockResolvedValueOnce([
+			{ sessionId: "s2", status: "running", prompt: "First line\nsecond line" },
+		]);
+		expect(await runtime.listSessions()).toEqual([
+			{ sessionId: "s2", title: "First line", status: "running" },
+		]);
+	});
+
+	it("maps abort, stop, delete and metadata updates onto ClineCore", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness();
+		await runtime.abort("sess-1");
+		await runtime.stopSession("sess-1");
+		expect(fakeCline.abort).toHaveBeenCalledWith("sess-1");
+		expect(fakeCline.stop).toHaveBeenCalledWith("sess-1");
+		expect(await runtime.deleteSession("sess-1")).toBe(true);
+		expect(fakeCline.delete).toHaveBeenCalledWith("sess-1");
+
+		fakeCline.get.mockResolvedValueOnce({ metadata: { title: "Old", keep: 1 } });
+		await runtime.updateSessionMetadata("sess-1", { title: "New" });
+		expect(fakeCline.update).toHaveBeenCalledWith("sess-1", {
+			metadata: { title: "New", keep: 1 },
+		});
+
+		fakeCline.get.mockResolvedValueOnce(undefined);
+		await runtime.updateSessionMetadata("sess-2", { tag: "x" });
+		expect(fakeCline.update).toHaveBeenLastCalledWith("sess-2", { metadata: { tag: "x" } });
+	});
+	it("maps the provider catalog, last-used defaults and provider models", async () => {
+		const { runtime } = await createRuntimeHarness();
+		coreMock.listLocalProviders.mockResolvedValue({
+			providers: [
+				{
+					id: "anthropic",
+					name: "Anthropic",
+					configured: true,
+					modelList: [
+						{ id: "claude-sonnet-4-5", name: "Claude Sonnet 4.5", supportsReasoning: true },
+					],
+				},
+				{ id: "openai", name: "OpenAI", configured: false },
+			],
+			settingsPath: "/tmp/providers.json",
+		});
+		coreMock.setLastUsedProviderSettings({
+			provider: "anthropic",
+			model: "claude-sonnet-4-5",
+		});
+
+		await expect(runtime.providerCatalog()).resolves.toEqual({
+			providers: [
+				{
+					id: "anthropic",
+					name: "Anthropic",
+					configured: true,
+					models: [{ id: "claude-sonnet-4-5", name: "Claude Sonnet 4.5", supportsReasoning: true }],
+				},
+				{ id: "openai", name: "OpenAI", configured: false },
+			],
+			lastUsed: { providerId: "anthropic", modelId: "claude-sonnet-4-5" },
+		});
+		expect(coreMock.listLocalProviders).toHaveBeenCalledWith(coreMock.providerSettings[0]);
+
+		coreMock.setProviderConfig({ provider: "anthropic" });
+		coreMock.getLocalProviderModels.mockResolvedValue({
+			providerId: "anthropic",
+			models: [
+				{ id: "claude-sonnet-4-5", name: "Claude Sonnet 4.5", supportsReasoning: true },
+				{ id: "claude-haiku-4-5", name: "claude-haiku-4-5" },
+			],
+		});
+		await expect(runtime.providerModels("anthropic")).resolves.toEqual([
+			{ id: "claude-sonnet-4-5", name: "Claude Sonnet 4.5", supportsReasoning: true },
+			{ id: "claude-haiku-4-5", name: "claude-haiku-4-5" },
+		]);
+		expect(coreMock.getLocalProviderModels).toHaveBeenCalledWith("anthropic", {
+			provider: "anthropic",
+		});
+		expect(coreMock.providerSettings[0]?.getProviderConfig).toHaveBeenCalledWith("anthropic");
+	});
+
+	it("dispose closes the UI client and ClineCore without stopping the shared hub daemon", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness();
+		const uiClient = coreMock.uiClients[0];
+		const received: unknown[] = [];
+		runtime.subscribe((event) => received.push(event));
+
+		await runtime.dispose();
+		expect(uiClient?.close).toHaveBeenCalledTimes(1);
+		expect(fakeCline.dispose).toHaveBeenCalledTimes(1);
+		expect(fakeCline.stop).not.toHaveBeenCalled();
+		expect(coreMock.ensureDetachedHubServer).toHaveBeenCalledTimes(1);
+
+		// Idempotent, and no events are delivered after disposal.
+		await runtime.dispose();
+		expect(fakeCline.dispose).toHaveBeenCalledTimes(1);
+		fakeCline.emit({
+			type: "chunk",
+			payload: { sessionId: "s1", stream: "agent", chunk: "late", ts: 1 },
+		});
+		expect(received).toEqual([]);
+
+		await expect(runtime.listSessions()).rejects.toMatchObject({ code: "hub_unavailable" });
+	});
+
+	it("uses a hub override without discovering or spawning a hub", async () => {
+		const fakeCline = createFakeCline();
+		coreMock.clineCoreCreate.mockResolvedValue(fakeCline);
+		const runtime = await ClineHubRuntime.create({
+			workspaceRoot: "/repo",
+			hubOverride: { url: "ws://127.0.0.1:4010/hub", authToken: "manual-token" },
+			spawnHub: true,
+			displayName: "box",
+			logger: silentLogger,
+		});
+
+		expect(coreMock.ensureDetachedHubServer).not.toHaveBeenCalled();
+		expect(coreMock.resolveCompatibleLocalHubUrl).not.toHaveBeenCalled();
+		expect(createOptionsOf(coreMock.clineCoreCreate).hub).toMatchObject({
+			endpoint: "ws://127.0.0.1:4010/hub",
+			authToken: "manual-token",
+		});
+		expect(runtime.info.hubUrl).toBe("ws://127.0.0.1:4010/hub");
+	});
+
+	it("attaches to a discovered hub when spawnHub is false", async () => {
+		const fakeCline = createFakeCline();
+		coreMock.clineCoreCreate.mockResolvedValue(fakeCline);
+		coreMock.resolveCompatibleLocalHubUrl.mockResolvedValue("ws://127.0.0.1:25463/hub");
+		coreMock.readHubDiscovery.mockImplementation(async (discoveryPath: string) =>
+			discoveryPath === "/tmp/shared-discovery.json"
+				? { url: "ws://127.0.0.1:25463/hub/", authToken: "discovered-token" }
+				: undefined,
+		);
+
+		await ClineHubRuntime.create({
+			workspaceRoot: "/repo",
+			spawnHub: false,
+			displayName: "box",
+			logger: silentLogger,
+		});
+
+		expect(coreMock.ensureDetachedHubServer).not.toHaveBeenCalled();
+		expect(coreMock.resolveCompatibleLocalHubUrl).toHaveBeenCalledWith({
+			workspaceRoot: "/repo",
+		});
+		expect(coreMock.readHubDiscovery).toHaveBeenCalledWith("/tmp/prod-discovery.json");
+		expect(coreMock.readHubDiscovery).toHaveBeenCalledWith("/tmp/shared-discovery.json");
+		expect(createOptionsOf(coreMock.clineCoreCreate).hub).toMatchObject({
+			endpoint: "ws://127.0.0.1:25463/hub",
+			authToken: "discovered-token",
+		});
+	});
+
+	it("throws HubUnavailableError (exit code 5) when no hub can be discovered or spawned", async () => {
+		coreMock.resolveCompatibleLocalHubUrl.mockResolvedValue(undefined);
+		await expect(
+			ClineHubRuntime.create({
+				workspaceRoot: "/repo",
+				spawnHub: false,
+				displayName: "box",
+				logger: silentLogger,
+			}),
+		).rejects.toSatisfy((error: unknown) => {
+			return error instanceof HubUnavailableError && error.exitCode === 5;
+		});
+		expect(coreMock.ensureDetachedHubServer).not.toHaveBeenCalled();
+
+		coreMock.resolveCompatibleLocalHubUrl.mockResolvedValue("ws://127.0.0.1:25463/hub");
+		coreMock.readHubDiscovery.mockResolvedValue(undefined);
+		await expect(
+			ClineHubRuntime.create({
+				workspaceRoot: "/repo",
+				spawnHub: false,
+				displayName: "box",
+				logger: silentLogger,
+			}),
+		).rejects.toBeInstanceOf(HubUnavailableError);
+
+		coreMock.ensureDetachedHubServer.mockRejectedValue(new Error("spawn failed"));
+		await expect(
+			ClineHubRuntime.create({
+				workspaceRoot: "/repo",
+				spawnHub: true,
+				displayName: "box",
+				logger: silentLogger,
+				launcher: makeLauncher(true, async () => {
+					throw new Error("daemon entry missing");
+				}),
+			}),
+		).rejects.toSatisfy((error: unknown) => {
+			return (
+				error instanceof HubUnavailableError &&
+				error.exitCode === 5 &&
+				error.message.includes("spawn failed") &&
+				error.message.includes("daemon entry missing")
+			);
+		});
+	});
+
+	it("spawns the shipped hub daemon entrypoint when the built-in spawner is unavailable", async () => {
+		// Regression: @cline/core@0.2.3 resolves dist/entry.js (not shipped); the agent must
+		// spawn dist/hub/daemon/entry.js itself and wait for the discovery record + probe.
+		const fakeCline = createFakeCline();
+		coreMock.clineCoreCreate.mockResolvedValue(fakeCline);
+		let prodDiscoveryReads = 0;
+		coreMock.readHubDiscovery.mockImplementation(async (discoveryPath: string) => {
+			if (discoveryPath !== "/tmp/prod-discovery.json") return undefined;
+			prodDiscoveryReads += 1;
+			// First read is the "is a hub already running?" check; later reads are the poll loop.
+			return prodDiscoveryReads >= 2
+				? { url: "ws://127.0.0.1:25500/hub", authToken: "spawned-token" }
+				: undefined;
+		});
+		coreMock.probeHubServer.mockResolvedValue({
+			protocolVersion: "1",
+			host: "127.0.0.1",
+			port: 25500,
+			url: "ws://127.0.0.1:25500/hub",
+		});
+		const launcher = makeLauncher(false);
+
+		await ClineHubRuntime.create({
+			workspaceRoot: "/repo",
+			spawnHub: true,
+			displayName: "box",
+			logger: silentLogger,
+			launcher,
+		});
+
+		expect(coreMock.ensureDetachedHubServer).not.toHaveBeenCalled();
+		expect(launcher.spawn).toHaveBeenCalledWith("/repo");
+		expect(coreMock.probeHubServer).toHaveBeenCalledWith("ws://127.0.0.1:25500/hub", {
+			authToken: "spawned-token",
+		});
+		expect(createOptionsOf(coreMock.clineCoreCreate).hub).toMatchObject({
+			endpoint: "ws://127.0.0.1:25500/hub",
+			authToken: "spawned-token",
+		});
+	});
+
+	it("reuses a running hub without spawning when the built-in spawner is unavailable", async () => {
+		const fakeCline = createFakeCline();
+		coreMock.clineCoreCreate.mockResolvedValue(fakeCline);
+		coreMock.readHubDiscovery.mockImplementation(async (discoveryPath: string) =>
+			discoveryPath === "/tmp/prod-discovery.json"
+				? { url: "ws://127.0.0.1:25600/hub", authToken: "running-token" }
+				: undefined,
+		);
+		coreMock.probeHubServer.mockResolvedValue({
+			protocolVersion: "1",
+			host: "127.0.0.1",
+			port: 25600,
+			url: "ws://127.0.0.1:25600/hub",
+		});
+		const launcher = makeLauncher(false);
+
+		await ClineHubRuntime.create({
+			workspaceRoot: "/repo",
+			spawnHub: true,
+			displayName: "box",
+			logger: silentLogger,
+			launcher,
+		});
+
+		expect(launcher.spawn).not.toHaveBeenCalled();
+		expect(createOptionsOf(coreMock.clineCoreCreate).hub).toMatchObject({
+			endpoint: "ws://127.0.0.1:25600/hub",
+			authToken: "running-token",
+		});
+	});
+
+	it("probes the hub endpoint for live health", async () => {
+		const { runtime } = await createRuntimeHarness();
+		coreMock.probeHubServer.mockResolvedValue({
+			protocolVersion: "1",
+			host: "127.0.0.1",
+			port: 25463,
+			url: "ws://127.0.0.1:25463/hub",
+		});
+		await expect(runtime.healthCheck()).resolves.toBe(true);
+		expect(coreMock.probeHubServer).toHaveBeenCalledWith("ws://127.0.0.1:25463/hub", {
+			authToken: "hub-token",
+		});
+
+		coreMock.probeHubServer.mockResolvedValue(undefined);
+		await expect(runtime.healthCheck()).resolves.toBe(false);
+
+		coreMock.probeHubServer.mockRejectedValue(new Error("unreachable"));
+		await expect(runtime.healthCheck()).resolves.toBe(false);
+	});
+
+	it("re-attaches with the restarted hub's new auth token", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness();
+		coreMock.probeHubServer.mockImplementation(
+			async (_url: string, options?: { authToken?: string }) =>
+				options?.authToken === "new-token"
+					? {
+							protocolVersion: "1",
+							host: "127.0.0.1",
+							port: 25463,
+							url: "ws://127.0.0.1:25463/hub",
+						}
+					: undefined,
+		);
+		coreMock.readHubDiscovery.mockImplementation(async (discoveryPath: string) =>
+			discoveryPath === "/tmp/prod-discovery.json"
+				? { url: "ws://127.0.0.1:25463/hub", authToken: "new-token" }
+				: undefined,
+		);
+		const secondCline = createFakeCline();
+		coreMock.clineCoreCreate.mockResolvedValueOnce(fakeCline).mockResolvedValueOnce(secondCline);
+
+		await expect(runtime.healthCheck()).resolves.toBe(true);
+
+		expect(fakeCline.dispose).toHaveBeenCalled();
+		expect(coreMock.clineCoreCreate).toHaveBeenCalledTimes(2);
+		expect(createOptionsOf(coreMock.clineCoreCreate).hub).toMatchObject({
+			endpoint: "ws://127.0.0.1:25463/hub",
+			authToken: "new-token",
+		});
+		expect(coreMock.uiClients).toHaveLength(2);
+		expect(runtime.info.hubUrl).toBe("ws://127.0.0.1:25463/hub");
+	});
+});

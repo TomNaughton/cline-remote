@@ -1,7 +1,13 @@
-// Placeholder entry point — replaced in step 08 (web foundation).
-const root = document.getElementById("root");
-if (root) {
-	root.textContent = "cline-remote web (scaffold)";
-}
+import { StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+import { App } from "./App";
+import "./styles.css";
 
-export {};
+const rootElement = document.getElementById("root");
+if (rootElement) {
+	createRoot(rootElement).render(
+		<StrictMode>
+			<App />
+		</StrictMode>,
+	);
+}

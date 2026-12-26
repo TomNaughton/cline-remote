@@ -2,6 +2,8 @@
 
 Maps to master plan §5 step 11 · Depends on: 10 · Completes the project.
 
+> **Result (0.1.0):** executed — see [`VERIFICATION.md`](../VERIFICATION.md) for the matrix outcomes, the quality-gate output and the fixes made during verification (notably: Cline's data dir is `~/.cline/data`, not `~/.cline`).
+
 ## Goal
 
 Prove the product end-to-end against a **real Cline installation on a second machine/context**, capture fixes for anything that only shows up with the real hub, and run the final quality gate so the repo is releasable.
@@ -10,7 +12,7 @@ Prove the product end-to-end against a **real Cline installation on a second mac
 
 1. Node ≥ 22 (this machine: v24.12.0) **or** Docker.
 2. Cline CLI installed and authenticated: `npm install -g cline` → `cline auth` (or reuse an existing `~/.cline/data` with saved provider settings). Verify `cline hub status` and that a one-shot `cline "say hi"` works.
-3. A workspace directory, e.g. `C:\dev\sandbox-repo` (git repo, non-empty) — export `CLINE_TRUST_WORKSPACE=1` if the folder is not on Cline's trusted list.
+3. A workspace directory, e.g. `C:\dev\sandbox-repo` (git repo, non-empty) on Cline's shared trust list (`~/.cline/data/settings/trusted-workspaces.json`). Note: `CLINE_TRUST_WORKSPACE=1` does not exist in `@cline/core@0.2.3`; add the path to that JSON file instead.
 4. Network egress to the server's WSS endpoint.
 
 Machine A: Docker Desktop running; repo at `C:\Users\tomna\Documents\Projects\Cline-Remote`.
@@ -28,7 +30,7 @@ curl http://localhost:8080/healthz
 # Machine B — agent
 npx cline-remote-agent --server http://<machine-A-ip>:8080 --token crp_... --workspace C:\dev\sandbox-repo
 #  or: docker run --rm -v "$HOME\.cline:/home/node/.cline" -v "C:\dev\sandbox-repo:/workspace" `
-#        cline-remote-agent --server ... --token ... --workspace /workspace --data-dir /home/node/.cline
+#        cline-remote-agent --server ... --token ... --workspace /workspace --data-dir /home/node/.cline/data
 ```
 
 ## Verification matrix
@@ -52,7 +54,7 @@ npx cline-remote-agent --server http://<machine-A-ip>:8080 --token crp_... --wor
 | 15 | Revoke token in UI | agent disconnects, exits 4, cannot reconnect; audit shows revocation |
 | 16 | Session created from the terminal (`cline`) while agent connected | visible in the remote list; **its approvals still prompt in the terminal** (documented); transcript visible remotely |
 | 17 | Hub killed while agent runs (`cline hub stop`) | hub-unhealthy banner; agent recovers when hub returns |
-| 18 | Workspace not trusted | Cline's trust error surfaces in the UI; `CLINE_TRUST_WORKSPACE=1` fixes it (documented) |
+| 18 | Workspace not trusted | Cline's trust error surfaces in the UI; adding the path to `~/.cline/data/settings/trusted-workspaces.json` fixes it (documented) |
 | 19 | TLS via reverse proxy | `https://` UI + `wss://` sockets; `Secure` cookies; agent uses `wss://` |
 | 20 | Docker-only agent path | same results as `npx`, with `~/.cline` + workspace volumes |
 
@@ -67,7 +69,7 @@ Record each outcome in the final commit message. Any failure → fix in the owni
 | Machine stays offline | wrong/revoked token, or `http://` server URL against an HTTPS endpoint | use the exact command from the pairing dialog; read agent stderr |
 | Approvals never appear | browser not subscribed to that machine; clock skew | reselect the machine; check server logs for `approval.requested` |
 | `ExperimentalWarning: SQLite` | `node:sqlite` | `NODE_OPTIONS=--disable-warning=ExperimentalWarning` (already set in the image) |
-| Agent can't write to workspace | Cline workspace trust | `CLINE_TRUST_WORKSPACE=1` on B |
+| Agent can't write to workspace | Cline workspace trust | add the workspace to `~/.cline/data/settings/trusted-workspaces.json` on B |
 | Session missing after hub restart | hub sessions are per-daemon (in-memory) | expected; `cline history` keeps transcripts; documented |
 
 ## Final quality gate (run from repo root — all must pass)

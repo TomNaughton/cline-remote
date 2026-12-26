@@ -83,7 +83,7 @@ docker image ls --format "{{.Repository}} {{.Size}}" | Select-String cline-remot
 
 Notes / gotchas:
 - `npm ci --omit=dev` with workspaces requires the workspace `package.json` files copied first (done above); verify the resulting tree has no `vite`/`@vitejs`/`fastify` in the agent image and no `@cline/core` in the server image.
-- Agent image mounts: `-v ${HOME}/.cline:/home/node/.cline` (credentials + hub data) and `-v <repo>:/workspace`; run with `--workspace /workspace --data-dir /home/node/.cline`. The hub daemon spawns inside the container via the same Node process (`process.execPath`), so no Bun/CLI binary is needed.
+- Agent image mounts: `-v ${HOME}/.cline:/home/node/.cline` (credentials + hub data) and `-v <repo>:/workspace`; run with `--workspace /workspace` and `CLINE_DATA_DIR=/home/node/.cline/data` (Cline's data dir is `~/.cline/data`, NOT `~/.cline`). The hub daemon spawns inside the container via the same Node process (`process.execPath`), so no Bun/CLI binary is needed.
 - Keep `USER node`; `/data` must be writable by uid 1000 (compose volume inherits from the image).
 - Healthcheck only in the `server` target.
 

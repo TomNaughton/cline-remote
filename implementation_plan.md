@@ -2,7 +2,7 @@
 
 **Goal:** a self-hosted, Dockerized web application that lets a user **see and control Cline sessions running on another machine** from any browser, built on Cline's public `@cline/core` **Hub** runtime.
 
-**Status:** planning complete, implementation not started. This file is the index/overview; each implementation step has its own detailed plan under [`plans/`](./plans/).
+**Status:** implemented — steps 1–11 complete, released as **0.1.0**. This file is the index/overview; each implementation step has its own detailed plan under [`plans/`](./plans/), and the verification evidence is recorded in [`VERIFICATION.md`](./VERIFICATION.md).
 
 ---
 
@@ -89,7 +89,7 @@ cline-remote/
 **Verified integration constraints**
 
 - `spawnDetachedHubServer` uses `process.execPath` → a plain Node agent can spawn the hub (no Bun needed).
-- Cline provider credentials must exist in the Cline data dir (`~/.cline`, overridable via `CLINE_DATA_DIR`) — same prerequisite as `cline hub dashboard`. The agent must set `CLINE_DATA_DIR` *before* spawning the hub.
+- Cline provider credentials must exist in the Cline data dir (`~/.cline/data`, overridable via `CLINE_DATA_DIR`) — same prerequisite as `cline hub dashboard`. The agent must set `CLINE_DATA_DIR` *before* spawning the hub.
 - `ensureDetachedHubServer` may attach to a hub already owned by the user's CLI → sessions are shared with the user's CLI history; sessions created in a terminal keep prompting for approvals in the terminal (hub routes approvals to the owning client). Documented in README.
 - `node:sqlite` fallback if problems arise: swap `db/database.ts` internals to `better-sqlite3` (repository interfaces unchanged).
 

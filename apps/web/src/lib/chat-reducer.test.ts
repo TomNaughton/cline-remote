@@ -1,0 +1,230 @@
+import type { ChatEvent, ChatMessage } from "@cline-remote/protocol";
+import { describe, expect, it } from "vitest";
+import { applyChatEvent, type ChatState, emptyChatState, hydrate } from "./chat-reducer";
+
+function run(events: ChatEvent[], initial: ChatState = emptyChatState()): ChatState {
+	return events.reduce(applyChatEvent, initial);
+}
+
+const running: ChatEvent = { type: "session.status", status: "running" };
+
+describe("chat-reducer", () => {
+	it("coalesces assistant deltas into a single trailing assistant message", () => {
+		const state = run([
+			{ type: "assistant.delta", text: "Hello" },
+			{ type: "assistant.delta", text: ", " },
+			{ type: "assistant.delta", text: "world" },
+		]);
+		expect(state.messages).toHaveLength(1);
+		expect(state.messages[0]).toMatchObject({ role: "assistant", text: "Hello, world" });
+		expect(state.streaming).toBe(true);
+	});
+
+	it("starts a new assistant message after a turn finished", () => {
+		const state = run([
+			{ type: "assistant.delta", text: "first" },
+			{ type: "turn.done" },
+			{ type: "assistant.delta", text: "second" },
+		]);
+		expect(state.messages).toHaveLength(2);
+		expect(state.messages[0]?.text).toBe("first");
+		expect(state.messages[1]?.text).toBe("second");
+	});
+
+	it("appends reasoning to the trailing assistant message and stores the redacted placeholder", () => {
+		const state = run([
+			running,
+			{ type: "reasoning.delta", text: "Thinking" },
+			{ type: "reasoning.delta", text: " hard" },
+			{ type: "assistant.delta", text: "Answer" },
+		]);
+		expect(state.messages).toHaveLength(1);
+		expect(state.messages[0]?.reasoning).toBe("Thinking hard");
+		expect(state.messages[0]?.text).toBe("Answer");
+
+		const redacted = run([
+			running,
+			{ type: "reasoning.delta", text: "", redacted: true },
+			{ type: "assistant.delta", text: "Hidden thoughts" },
+		]);
+		expect(redacted.messages[0]?.reasoning).toBe("[reasoning redacted]");
+	});
+
+	it("creates a message for reasoning when none exists yet", () => {
+		const state = run([{ type: "reasoning.delta", text: "Let me check" }]);
+		expect(state.messages).toHaveLength(1);
+		expect(state.messages[0]).toMatchObject({
+			role: "assistant",
+			text: "",
+			reasoning: "Let me check",
+		});
+	});
+
+	it("upserts tool events by toolCallId and patches state/output", () => {
+		const started = run([
+			running,
+			{ type: "tool.started", toolCallId: "call_1", toolName: "read_file", input: { path: "a" } },
+		]);
+		expect(started.messages).toHaveLength(1);
+		expect(started.messages[0]?.toolEvents).toEqual([
+			{
+				id: "call_1",
+				toolCallId: "call_1",
+				name: "read_file",
+				state: "input-available",
+				input: { path: "a" },
+			},
+		]);
+
+		const updated = applyChatEvent(started, {
+			type: "tool.updated",
+			toolCallId: "call_1",
+			toolName: "read_file",
+			output: { progress: 50 },
+		});
+		expect(updated.messages[0]?.toolEvents?.[0]?.output).toEqual({ progress: 50 });
+		expect(updated.messages[0]?.toolEvents?.[0]?.state).toBe("input-available");
+
+		const completed = applyChatEvent(updated, {
+			type: "tool.completed",
+			toolCallId: "call_1",
+			toolName: "read_file",
+			status: "completed",
+			output: { content: "hi" },
+		});
+		expect(completed.messages[0]?.toolEvents?.[0]).toMatchObject({
+			state: "output-available",
+			output: { content: "hi" },
+		});
+		expect(completed.messages[0]?.toolEvents).toHaveLength(1);
+	});
+
+	it("marks a failed tool call as output-error with its error", () => {
+		const state = run([
+			running,
+			{ type: "tool.started", toolCallId: "call_1", toolName: "shell" },
+			{
+				type: "tool.completed",
+				toolCallId: "call_1",
+				toolName: "shell",
+				status: "failed",
+				error: "rejected",
+			},
+		]);
+		expect(state.messages[0]?.toolEvents?.[0]).toMatchObject({
+			state: "output-error",
+			error: "rejected",
+		});
+	});
+
+	it("creates an assistant message when a tool event arrives without one", () => {
+		const state = run([
+			{ type: "tool.started", toolCallId: "call_9", toolName: "list_dir", input: {} },
+			{ type: "tool.completed", toolCallId: "call_9", toolName: "list_dir", status: "completed" },
+		]);
+		expect(state.messages).toHaveLength(1);
+		expect(state.messages[0]?.toolEvents).toHaveLength(1);
+		expect(state.messages[0]?.toolEvents?.[0]?.state).toBe("output-available");
+	});
+
+	it("pushes a meta message for media payloads", () => {
+		const state = run([{ type: "media", media: { kind: "image", mimeType: "image/png" } }]);
+		expect(state.messages).toHaveLength(1);
+		expect(state.messages[0]?.role).toBe("meta");
+		expect(state.messages[0]?.text).toContain("image/png");
+	});
+
+	it("tracks the status line via notice and clears it on turn.done", () => {
+		const noticed = run([{ type: "notice", text: "Retrying" }]);
+		expect(noticed.statusLine).toBe("Retrying");
+
+		const done = applyChatEvent(
+			{ ...noticed, streaming: true },
+			{
+				type: "turn.done",
+				finishReason: "completed",
+				usage: { inputTokens: 10, outputTokens: 5, totalCost: 0.002 },
+			},
+		);
+		expect(done.streaming).toBe(false);
+		expect(done.statusLine).toBeUndefined();
+		expect(done.lastUsage).toEqual({ inputTokens: 10, outputTokens: 5, totalCost: 0.002 });
+	});
+
+	it("handles recoverable and fatal turn errors differently", () => {
+		const base = run([running, { type: "assistant.delta", text: "partial" }]);
+
+		const recoverable = applyChatEvent(base, {
+			type: "turn.error",
+			message: "rate limited",
+			recoverable: true,
+		});
+		expect(recoverable.streaming).toBe(true);
+		expect(recoverable.messages).toHaveLength(2);
+		expect(recoverable.messages[1]).toMatchObject({ role: "meta", text: "rate limited" });
+		expect(recoverable.lastError).toBeUndefined();
+
+		const fatal = applyChatEvent(base, { type: "turn.error", message: "boom" });
+		expect(fatal.streaming).toBe(false);
+		expect(fatal.lastError).toBe("boom");
+		expect(fatal.messages).toHaveLength(1);
+	});
+
+	it("tracks streaming from session.status and session.ended", () => {
+		const idle = run([running, { type: "session.status", status: "idle" }]);
+		expect(idle.streaming).toBe(false);
+		expect(idle.statusLine).toBe("idle");
+
+		const ended = run([running, { type: "session.ended", reason: "deleted" }]);
+		expect(ended.streaming).toBe(false);
+	});
+
+	it("does not mutate the input state or its messages", () => {
+		const message: ChatMessage = {
+			id: "m1",
+			role: "assistant",
+			text: "a",
+			reasoning: "r",
+			toolEvents: [{ id: "t1", toolCallId: "call_1", name: "x", state: "input-available" }],
+		};
+		const initial: ChatState = { messages: [message], streaming: true };
+		const before = JSON.stringify(initial);
+
+		const next = applyChatEvent(initial, { type: "assistant.delta", text: "b" });
+		expect(JSON.stringify(initial)).toBe(before);
+		expect(next).not.toBe(initial);
+		expect(next.messages[0]).not.toBe(message);
+		expect(message.text).toBe("a");
+
+		const toolNext = applyChatEvent(initial, {
+			type: "tool.completed",
+			toolCallId: "call_1",
+			toolName: "x",
+			status: "completed",
+		});
+		expect(JSON.stringify(initial)).toBe(before);
+		expect(toolNext.messages[0]).not.toBe(message);
+		expect(toolNext.messages[0]?.toolEvents?.[0]).not.toBe(message.toolEvents?.[0]);
+	});
+});
+
+describe("hydrate", () => {
+	it("copies hydrated messages and starts non-streaming", () => {
+		const input: ChatMessage[] = [
+			{ id: "u1", role: "user", text: "hi" },
+			{
+				id: "a1",
+				role: "assistant",
+				text: "hello",
+				toolEvents: [{ id: "t1", toolCallId: "c1", name: "read_file", state: "output-available" }],
+			},
+		];
+		const state = hydrate(input);
+		expect(state.streaming).toBe(false);
+		expect(state.messages).toEqual(input);
+		expect(state.messages).not.toBe(input);
+		expect(state.messages[1]).not.toBe(input[1]);
+		expect(state.messages[1]?.toolEvents).not.toBe(input[1]?.toolEvents);
+		expect(input).toHaveLength(2);
+	});
+});

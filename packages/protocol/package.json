@@ -1,6 +1,6 @@
 {
 	"name": "@cline-remote/protocol",
-	"version": "0.0.0",
+	"version": "0.1.0",
 	"private": true,
 	"type": "module",
 	"description": "Wire frames, domain types and RPC registry shared by cline-remote server, agent and web",
@@ -16,7 +16,7 @@
 	"scripts": {
 		"build": "tsc -p tsconfig.json",
 		"typecheck": "tsc -p tsconfig.json --noEmit",
-		"test": "vitest run --passWithNoTests"
+		"test": "vitest run --root ../.. packages/protocol"
 	},
 	"dependencies": {
 		"zod": "^4.0.0"
