@@ -11,13 +11,7 @@ export interface MachineCardProps {
 	onViewAudit: () => void;
 }
 
-function basename(path: string): string {
-	const trimmed = path.replace(/[\\/]+$/, "");
-	const parts = trimmed.split(/[\\/]/);
-	return parts[parts.length - 1] || path;
-}
-
-/** Compact machine summary with an inline actions menu (rotate / audit / revoke). */
+/** Compact PC connection summary with an inline actions menu (rotate / audit / revoke). */
 export function MachineCard({
 	machine,
 	selected,
@@ -85,22 +79,9 @@ export function MachineCard({
 						)}
 					</div>
 					{(hostLine.length > 0 || versionLine.length > 0) && (
-						<p className="mt-0.5 truncate text-[11px] text-slate-500">
+						<p className="mt-0.5 truncate text-[11px] text-slate-500 pointer-coarse:text-xs">
 							{[hostLine, versionLine].filter(Boolean).join(" · ")}
 						</p>
-					)}
-					{machine.workspaces.length > 0 && (
-						<div className="mt-1 space-y-0.5">
-							{machine.workspaces.map((workspace) => (
-								<p
-									key={workspace}
-									title={workspace}
-									className="truncate font-mono text-[11px] text-slate-400"
-								>
-									{basename(workspace)}
-								</p>
-							))}
-						</div>
 					)}
 					{lastSeen.length > 0 && (
 						<p className="mt-1 text-[11px] text-slate-500">Last seen {lastSeen}</p>
@@ -111,7 +92,7 @@ export function MachineCard({
 					onClick={() => setMenuOpen((value) => !value)}
 					aria-label={`Actions for ${machine.name}`}
 					aria-expanded={menuOpen}
-					className="shrink-0 rounded p-1 text-slate-500 hover:bg-slate-700 hover:text-slate-100"
+					className="shrink-0 rounded p-1 text-slate-500 hover:bg-slate-700 hover:text-slate-100 pointer-coarse:flex pointer-coarse:h-11 pointer-coarse:w-11 pointer-coarse:items-center pointer-coarse:justify-center"
 				>
 					<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
 						<circle cx="5" cy="12" r="1.6" />
@@ -125,21 +106,21 @@ export function MachineCard({
 					<button
 						type="button"
 						onClick={() => runAction(onRotateToken)}
-						className="rounded px-2 py-1 text-slate-300 hover:bg-slate-700 hover:text-slate-100"
+						className="rounded px-2 py-1 text-slate-300 hover:bg-slate-700 hover:text-slate-100 pointer-coarse:min-h-11"
 					>
 						Rotate token
 					</button>
 					<button
 						type="button"
 						onClick={() => runAction(onViewAudit)}
-						className="rounded px-2 py-1 text-slate-300 hover:bg-slate-700 hover:text-slate-100"
+						className="rounded px-2 py-1 text-slate-300 hover:bg-slate-700 hover:text-slate-100 pointer-coarse:min-h-11"
 					>
 						View audit
 					</button>
 					<button
 						type="button"
 						onClick={() => runAction(onRevoke)}
-						className="rounded px-2 py-1 text-red-400 hover:bg-red-950/60 hover:text-red-300"
+						className="rounded px-2 py-1 text-red-400 hover:bg-red-950/60 hover:text-red-300 pointer-coarse:min-h-11"
 					>
 						Revoke
 					</button>

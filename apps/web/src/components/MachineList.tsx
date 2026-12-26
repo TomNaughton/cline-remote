@@ -91,7 +91,7 @@ function RevokeDialog({ machine, pending, onCancel, onConfirm }: RevokeDialogPro
 					type="button"
 					onClick={onCancel}
 					disabled={pending}
-					className="rounded-lg border border-slate-700 px-3 py-1.5 text-sm font-medium text-slate-300 hover:bg-slate-800 hover:text-slate-100 disabled:opacity-50"
+					className="rounded-lg border border-slate-700 px-3 py-1.5 text-sm font-medium text-slate-300 hover:bg-slate-800 hover:text-slate-100 disabled:opacity-50 pointer-coarse:min-h-11"
 				>
 					Cancel
 				</button>
@@ -99,7 +99,7 @@ function RevokeDialog({ machine, pending, onCancel, onConfirm }: RevokeDialogPro
 					type="button"
 					onClick={onConfirm}
 					disabled={pending}
-					className="rounded-lg bg-red-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-red-500 disabled:opacity-50"
+					className="rounded-lg bg-red-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-red-500 disabled:opacity-50 pointer-coarse:min-h-11"
 				>
 					{pending ? "Revoking…" : "Revoke"}
 				</button>
@@ -167,7 +167,7 @@ export function MachineList({ onNavigate }: { onNavigate?: () => void }) {
 				<button
 					type="button"
 					onClick={() => setAddOpen(true)}
-					className="rounded-md border border-slate-700 px-2 py-1 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-slate-100"
+					className="inline-flex items-center rounded-md border border-slate-700 px-2 py-1 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-slate-100 pointer-coarse:min-h-11"
 				>
 					+ Add
 				</button>
@@ -179,7 +179,7 @@ export function MachineList({ onNavigate }: { onNavigate?: () => void }) {
 						<button
 							type="button"
 							onClick={() => setAddOpen(true)}
-							className="mt-2 w-full rounded-md border border-slate-700 px-2 py-1 font-medium text-slate-300 hover:bg-slate-800 hover:text-slate-100"
+							className="mt-2 w-full rounded-md border border-slate-700 px-2 py-1 font-medium text-slate-300 hover:bg-slate-800 hover:text-slate-100 pointer-coarse:min-h-11"
 						>
 							Add a machine
 						</button>
@@ -222,7 +222,7 @@ export function MachineList({ onNavigate }: { onNavigate?: () => void }) {
 							<button
 								type="button"
 								onClick={() => setRotateResult(undefined)}
-								className="rounded-lg bg-sky-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-sky-500"
+								className="rounded-lg bg-sky-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-sky-500 pointer-coarse:min-h-11"
 							>
 								Done
 							</button>

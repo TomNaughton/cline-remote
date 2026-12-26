@@ -9,6 +9,23 @@
 		background-color: var(--color-slate-950);
 		color: var(--color-slate-100);
 	}
+
+	html {
+		color-scheme: dark;
+	}
+
+	body {
+		/** Stop pull-to-refresh / rubber-band from fighting the fixed-height app shell. */
+		overscroll-behavior: none;
+	}
+
+	button,
+	[role="button"],
+	select,
+	summary {
+		/** Avoid the double-tap zoom delay on touch devices. */
+		touch-action: manipulation;
+	}
 }
 
 /* Assistant markdown rendering (react-markdown + remark-gfm + rehype-highlight). */
@@ -149,4 +166,16 @@
 }
 .hljs-deletion {
 	color: #fca5a5;
+}
+
+/*
+ * Touch devices: iOS Safari zooms the page when a focused control has a font-size below 16px.
+ * Kept unlayered so it wins over the Tailwind `text-xs` / `text-sm` utilities.
+ */
+@media (pointer: coarse) {
+	input,
+	textarea,
+	select {
+		font-size: 16px;
+	}
 }

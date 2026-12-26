@@ -95,7 +95,7 @@ export function WorkspaceBrowserDialog({
 						type="button"
 						onClick={() => listing?.parent !== undefined && void navigate(listing.parent)}
 						disabled={listing?.parent === undefined || loading}
-						className="shrink-0 rounded-md border border-slate-700 px-2 py-1 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-slate-100 disabled:cursor-not-allowed disabled:opacity-40"
+						className="shrink-0 rounded-md border border-slate-700 px-2 py-1 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-slate-100 disabled:cursor-not-allowed disabled:opacity-40 pointer-coarse:min-h-11"
 					>
 						↑ Up
 					</button>
@@ -109,7 +109,7 @@ export function WorkspaceBrowserDialog({
 								<button
 									type="button"
 									onClick={() => void navigate(crumb.path)}
-									className="max-w-40 truncate rounded px-1 py-0.5 font-mono text-slate-300 hover:bg-slate-800 hover:text-sky-300"
+									className="max-w-40 truncate rounded px-1 py-0.5 font-mono text-slate-300 hover:bg-slate-800 hover:text-sky-300 pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center"
 								>
 									{crumb.label}
 								</button>
@@ -130,7 +130,7 @@ export function WorkspaceBrowserDialog({
 								type="button"
 								title={shortcut.path}
 								onClick={() => void navigate(shortcut.path)}
-								className="max-w-44 truncate rounded-full border border-slate-700 bg-slate-950 px-2 py-0.5 text-[11px] text-slate-300 hover:border-sky-700 hover:text-sky-300"
+								className="max-w-44 truncate rounded-full border border-slate-700 bg-slate-950 px-2 py-0.5 text-[11px] text-slate-300 hover:border-sky-700 hover:text-sky-300 pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center pointer-coarse:px-3"
 							>
 								{shortcut.label}
 							</button>
@@ -159,7 +159,7 @@ export function WorkspaceBrowserDialog({
 									<button
 										type="button"
 										onClick={() => void navigate(entry.path)}
-										className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm text-slate-200 hover:bg-slate-800"
+										className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm text-slate-200 hover:bg-slate-800 pointer-coarse:min-h-11"
 									>
 										<FolderIcon />
 										<span className="min-w-0 flex-1 truncate">{entry.name}</span>
@@ -187,7 +187,7 @@ export function WorkspaceBrowserDialog({
 						<button
 							type="button"
 							onClick={onClose}
-							className="rounded-lg border border-slate-700 px-3 py-1.5 text-sm font-medium text-slate-300 hover:bg-slate-800 hover:text-slate-100"
+							className="rounded-lg border border-slate-700 px-3 py-1.5 text-sm font-medium text-slate-300 hover:bg-slate-800 hover:text-slate-100 pointer-coarse:min-h-11"
 						>
 							Cancel
 						</button>
@@ -197,7 +197,7 @@ export function WorkspaceBrowserDialog({
 							onClick={() => {
 								if (listing !== undefined) onSelect(listing.path);
 							}}
-							className="rounded-lg bg-sky-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
+							className="rounded-lg bg-sky-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-50 pointer-coarse:min-h-11"
 						>
 							Select this folder
 						</button>

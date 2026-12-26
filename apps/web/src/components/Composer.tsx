@@ -1,4 +1,9 @@
-import type { ProviderModelView, ReasonLevel, WorkspaceCommandView } from "@cline-remote/protocol";
+import type {
+	ProviderModelView,
+	ReasonLevel,
+	SessionSummary,
+	WorkspaceCommandView,
+} from "@cline-remote/protocol";
 import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
 	resolveActiveSessionSelection,
@@ -13,13 +18,20 @@ import {
 	findSlashQuery,
 	type SlashCompletion,
 } from "../lib/mention";
+import { workspaceLabels, workspacePickerOptions } from "../lib/session-groups";
 import { useAppStore, workspaceCommandsKey } from "../lib/store";
+import { useCoarsePointer } from "../lib/use-coarse-pointer";
 import { pathBasename } from "../lib/workspace-browse";
 import { WorkspaceBrowserDialog } from "./WorkspaceBrowserDialog";
 
 const CUSTOM_WORKSPACE = "__custom__";
 const MENTION_DEBOUNCE_MS = 150;
 const EMPTY_COMMANDS: WorkspaceCommandView[] = [];
+const EMPTY_WORKSPACES: string[] = [];
+const EMPTY_SESSIONS: SessionSummary[] = [];
+/** Textarea auto-grow cap: shorter on touch screens so the composer leaves room for the chat. */
+const TEXTAREA_MAX_PX = 220;
+const TEXTAREA_MAX_PX_COARSE = 120;
 
 interface MentionState {
 	token: CompletionToken;
@@ -44,7 +56,7 @@ const REASON_LEVELS: Array<{ value: ReasonLevel; label: string }> = [
 ];
 
 const SELECT_CLASS =
-	"max-w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-200 outline-none focus:border-sky-500 disabled:opacity-50";
+	"max-w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-200 outline-none focus:border-sky-500 disabled:opacity-50 pointer-coarse:min-h-11";
 
 /** Prompt composer: mode/provider/model/reasoning/auto-approve controls + send/abort/stop. */
 export function Composer() {
@@ -78,7 +90,9 @@ export function Composer() {
 	const searchWorkspaceFiles = useAppStore((state) => state.actions.searchWorkspaceFiles);
 	const loadWorkspaceCommands = useAppStore((state) => state.actions.loadWorkspaceCommands);
 
+	const coarsePointer = useCoarsePointer();
 	const [prompt, setPrompt] = useState("");
+	const [settingsOpen, setSettingsOpen] = useState(false);
 	const [mode, setMode] = useState<"act" | "plan">("act");
 	const [providerId, setProviderId] = useState("");
 	const [modelId, setModelId] = useState("");
@@ -104,10 +118,26 @@ export function Composer() {
 	const machineOnline = machine?.online ?? false;
 	const catalogStatus = catalog?.status ?? "idle";
 
-	// Workspace for a new session: a configured workspace or a validated custom path.
-	const workspaces = machine?.workspaces ?? [];
+	// Workspace for a new session: the agent's configured workspaces plus workspaces already used
+	// by sessions on this machine, or a validated custom path. The PC connection itself is not
+	// tied to a workspace; every session records its own.
+	const machineWorkspaces = machine?.workspaces ?? EMPTY_WORKSPACES;
+	const sessions = useAppStore((state) =>
+		state.selectedMachineId !== undefined
+			? (state.sessionsByMachine[state.selectedMachineId] ?? EMPTY_SESSIONS)
+			: EMPTY_SESSIONS,
+	);
+	const workspaceOptions = useMemo(() => {
+		const options = workspacePickerOptions(machineWorkspaces, sessions);
+		if (workspaceChoice.length === 0 || workspaceChoice === CUSTOM_WORKSPACE) return options;
+		return options.includes(workspaceChoice) ? options : [...options, workspaceChoice];
+	}, [machineWorkspaces, sessions, workspaceChoice]);
+	const workspaceOptionLabels = useMemo(
+		() => workspaceLabels(workspaceOptions),
+		[workspaceOptions],
+	);
 	const workspaceSelectValue =
-		workspaceChoice.length > 0 ? workspaceChoice : (workspaces[0] ?? CUSTOM_WORKSPACE);
+		workspaceChoice.length > 0 ? workspaceChoice : (workspaceOptions[0] ?? CUSTOM_WORKSPACE);
 	const isCustomWorkspace = workspaceSelectValue === CUSTOM_WORKSPACE;
 	const activeWorkspaceRoot = activeSession?.workspaceRoot;
 	const selectedWorkspaceRoot = isCustomWorkspace
@@ -266,14 +296,14 @@ export function Composer() {
 		};
 	}, [selectedMachineId, providerId, catalog, catalogStatus, loadModels]);
 
-	// Auto-grow the textarea up to a max height.
-	// biome-ignore lint/correctness/useExhaustiveDependencies: prompt is the resize trigger.
+	// Auto-grow the textarea up to a max height (shorter cap on touch screens).
+	// biome-ignore lint/correctness/useExhaustiveDependencies: prompt and coarsePointer are the resize triggers.
 	useEffect(() => {
 		const node = textareaRef.current;
 		if (!node) return;
 		node.style.height = "auto";
-		node.style.height = `${Math.min(node.scrollHeight, 220)}px`;
-	}, [prompt]);
+		node.style.height = `${Math.min(node.scrollHeight, coarsePointer ? TEXTAREA_MAX_PX_COARSE : TEXTAREA_MAX_PX)}px`;
+	}, [prompt, coarsePointer]);
 
 	/**
 	 * Recomputes the active `@` mention / `/` command token for the caret position. Mentions
@@ -508,9 +538,14 @@ export function Composer() {
 				return;
 			}
 		}
-		if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-			event.preventDefault();
-			void submit();
+		if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+			// Desktop: Enter sends, Shift+Enter inserts a newline. Touch keyboards have no Shift,
+			// so Enter inserts a newline there and the Send button (or Ctrl/Cmd+Enter) sends.
+			const send = event.metaKey || event.ctrlKey || (!coarsePointer && !event.shiftKey);
+			if (send) {
+				event.preventDefault();
+				void submit();
+			}
 		}
 	};
 
@@ -559,7 +594,7 @@ export function Composer() {
 								onClick={() => setMode(value)}
 								disabled={streaming}
 								aria-pressed={mode === value}
-								className={`px-2.5 py-1 text-xs font-medium ${
+								className={`inline-flex items-center justify-center px-2.5 py-1 text-xs font-medium pointer-coarse:min-h-11 pointer-coarse:min-w-11 ${
 									mode === value
 										? "bg-sky-600 text-white"
 										: "bg-slate-900 text-slate-300 hover:bg-slate-800"
@@ -589,9 +624,9 @@ export function Composer() {
 								disabled={streaming}
 								className={SELECT_CLASS}
 							>
-								{workspaces.map((workspace) => (
+								{workspaceOptions.map((workspace, index) => (
 									<option key={workspace} value={workspace} title={workspace}>
-										{pathBasename(workspace) || workspace}
+										{workspaceOptionLabels[index] ?? (pathBasename(workspace) || workspace)}
 									</option>
 								))}
 								<option value={CUSTOM_WORKSPACE}>Custom path…</option>
@@ -604,14 +639,14 @@ export function Composer() {
 										onChange={(event) => setCustomWorkspace(event.target.value)}
 										disabled={streaming}
 										placeholder="/path/on/machine"
-										className="w-56 rounded-md border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-sky-500 disabled:opacity-50"
+										className="w-56 rounded-md border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-sky-500 disabled:opacity-50 pointer-coarse:min-h-11"
 									/>
 									<button
 										type="button"
 										onClick={() => setBrowseOpen(true)}
 										disabled={streaming || !machineOnline || selectedMachineId === undefined}
 										title="Browse folders on the machine"
-										className="rounded-md border border-slate-700 px-2 py-1 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
+										className="rounded-md border border-slate-700 px-2 py-1 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-slate-100 disabled:cursor-not-allowed disabled:opacity-50 pointer-coarse:min-h-11"
 									>
 										Browse…
 									</button>
@@ -620,75 +655,99 @@ export function Composer() {
 						</>
 					)}
 
-					<select
-						aria-label="Provider"
-						value={providerId}
-						onChange={(event) => handleProviderChange(event.target.value)}
-						disabled={streaming || providerOptions.length === 0}
-						className={SELECT_CLASS}
+					<button
+						type="button"
+						onClick={() => setSettingsOpen((open) => !open)}
+						aria-expanded={settingsOpen}
+						aria-controls="composer-settings"
+						className="inline-flex items-center gap-1 rounded-md border border-slate-700 px-3 py-1 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-slate-100 pointer-coarse:min-h-11 sm:hidden"
 					>
-						{providerId.length === 0 && <option value="">Provider…</option>}
-						{providerOptions.map((provider) => (
-							<option key={provider.id} value={provider.id}>
-								{provider.name}
-							</option>
-						))}
-					</select>
-
-					<select
-						aria-label="Model"
-						value={modelId}
-						onChange={(event) => setModelId(event.target.value)}
-						disabled={streaming || modelOptions.length === 0}
-						className={SELECT_CLASS}
-					>
-						{modelId.length === 0 && <option value="">Model…</option>}
-						{modelOptions.map((model) => (
-							<option key={model.id} value={model.id}>
-								{model.name}
-							</option>
-						))}
-					</select>
-
-					<select
-						aria-label="Reasoning level"
-						value={reasonLevel}
-						onChange={(event) => setReasonLevel(event.target.value as ReasonLevel)}
-						disabled={streaming}
-						className={SELECT_CLASS}
-					>
-						{REASON_LEVELS.map((level) => (
-							<option key={level.value} value={level.value}>
-								{level.label}
-							</option>
-						))}
-					</select>
-
-					<label
-						title="Skip tool approval prompts for this session (risky)"
-						className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-slate-300"
-					>
-						<input
-							type="checkbox"
-							checked={autoApproveTools}
-							onChange={(event) => setAutoApproveTools(event.target.checked)}
-							disabled={streaming}
-							className="h-3.5 w-3.5 accent-sky-500"
-						/>
-						Auto-approve tools
-					</label>
-
-					{canTakeOver && (
-						<button
-							type="button"
-							onClick={() => void handleTakeOver()}
-							disabled={takingOver}
-							title="Adopt this session into the Cline hub so new turns stream live (thinking included)"
-							className="ml-auto rounded-md border border-sky-800 bg-sky-950/50 px-2 py-1 text-xs font-medium text-sky-300 hover:bg-sky-900/60 disabled:opacity-50"
+						<svg
+							viewBox="0 0 24 24"
+							width="12"
+							height="12"
+							fill="none"
+							stroke="currentColor"
+							strokeWidth="2"
+							aria-hidden="true"
+							className={`transition-transform ${settingsOpen ? "rotate-180" : ""}`}
 						>
-							{takingOver ? "Taking over…" : "Take over in Hub"}
-						</button>
-					)}
+							<path d="M6 9l6 6 6-6" strokeLinecap="round" strokeLinejoin="round" />
+						</svg>
+						Options
+					</button>
+
+					<div id="composer-settings" className={settingsOpen ? "contents" : "hidden sm:contents"}>
+						<select
+							aria-label="Provider"
+							value={providerId}
+							onChange={(event) => handleProviderChange(event.target.value)}
+							disabled={streaming || providerOptions.length === 0}
+							className={SELECT_CLASS}
+						>
+							{providerId.length === 0 && <option value="">Provider…</option>}
+							{providerOptions.map((provider) => (
+								<option key={provider.id} value={provider.id}>
+									{provider.name}
+								</option>
+							))}
+						</select>
+
+						<select
+							aria-label="Model"
+							value={modelId}
+							onChange={(event) => setModelId(event.target.value)}
+							disabled={streaming || modelOptions.length === 0}
+							className={SELECT_CLASS}
+						>
+							{modelId.length === 0 && <option value="">Model…</option>}
+							{modelOptions.map((model) => (
+								<option key={model.id} value={model.id}>
+									{model.name}
+								</option>
+							))}
+						</select>
+
+						<select
+							aria-label="Reasoning level"
+							value={reasonLevel}
+							onChange={(event) => setReasonLevel(event.target.value as ReasonLevel)}
+							disabled={streaming}
+							className={SELECT_CLASS}
+						>
+							{REASON_LEVELS.map((level) => (
+								<option key={level.value} value={level.value}>
+									{level.label}
+								</option>
+							))}
+						</select>
+
+						<label
+							title="Skip tool approval prompts for this session (risky)"
+							className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-slate-300 pointer-coarse:min-h-11"
+						>
+							<input
+								type="checkbox"
+								checked={autoApproveTools}
+								onChange={(event) => setAutoApproveTools(event.target.checked)}
+								disabled={streaming}
+								className="h-4 w-4 accent-sky-500"
+							/>
+							Auto-approve tools
+						</label>
+
+						{canTakeOver && (
+							<button
+								type="button"
+								onClick={() => void handleTakeOver()}
+								disabled={takingOver}
+								title="Adopt this session into the Cline hub so new turns stream live (thinking included)"
+								className="ml-auto rounded-md border border-sky-800 bg-sky-950/50 px-2 py-1 text-xs font-medium text-sky-300 hover:bg-sky-900/60 disabled:opacity-50 pointer-coarse:min-h-11"
+							>
+								{takingOver ? "Taking over…" : "Take over in Hub"}
+							</button>
+						)}
+					</div>
 				</div>
 
 				<div className="relative">
@@ -803,11 +862,14 @@ export function Composer() {
 							onKeyDown={onKeyDown}
 							disabled={streaming || !machineOnline}
 							rows={1}
+							enterKeyHint={coarsePointer ? "enter" : "send"}
 							placeholder={
 								streaming
 									? "Streaming…"
 									: machineOnline
-										? "Message Cline… (@ files, / commands, Enter to send)"
+										? coarsePointer
+											? "Message Cline…"
+											: "Message Cline… (@ files, / commands, Enter to send)"
 										: "Machine offline"
 							}
 							className="max-h-[220px] min-h-[42px] flex-1 resize-none rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:border-sky-500 focus:ring-2 focus:ring-sky-500/30 disabled:opacity-60"
@@ -817,7 +879,7 @@ export function Composer() {
 								<button
 									type="button"
 									onClick={() => void abort()}
-									className="rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-red-500"
+									className="rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-red-500 pointer-coarse:min-h-11"
 								>
 									Abort
 								</button>
@@ -825,7 +887,7 @@ export function Composer() {
 									<button
 										type="button"
 										onClick={() => void stopSession()}
-										className="rounded-lg border border-slate-700 px-2 py-1 text-[11px] font-medium text-slate-300 hover:bg-slate-800 hover:text-slate-100"
+										className="rounded-lg border border-slate-700 px-2 py-1 text-[11px] font-medium text-slate-300 hover:bg-slate-800 hover:text-slate-100 pointer-coarse:min-h-11"
 									>
 										Stop session
 									</button>
@@ -836,7 +898,7 @@ export function Composer() {
 								type="button"
 								onClick={() => void submit()}
 								disabled={!canSend}
-								className="shrink-0 rounded-xl bg-sky-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
+								className="shrink-0 rounded-xl bg-sky-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-50 pointer-coarse:min-h-11"
 							>
 								{submitting ? "Sending…" : "Send"}
 							</button>

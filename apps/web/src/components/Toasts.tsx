@@ -28,7 +28,7 @@ function ToastItem({ toast }: { toast: Toast }) {
 				type="button"
 				aria-label="Dismiss notification"
 				onClick={() => dismiss(toast.id)}
-				className="shrink-0 rounded p-0.5 text-current opacity-70 hover:opacity-100"
+				className="shrink-0 rounded p-0.5 text-current opacity-70 hover:opacity-100 pointer-coarse:flex pointer-coarse:h-11 pointer-coarse:w-11 pointer-coarse:items-center pointer-coarse:justify-center"
 			>
 				<svg
 					viewBox="0 0 24 24"
@@ -53,7 +53,7 @@ export function Toasts() {
 	return (
 		<div
 			aria-live="polite"
-			className="pointer-events-none fixed bottom-4 right-4 z-[70] flex w-[calc(100vw-2rem)] max-w-sm flex-col gap-2"
+			className="pointer-events-none fixed left-4 right-4 top-14 z-[70] flex flex-col gap-2 sm:bottom-4 sm:left-auto sm:right-4 sm:top-auto sm:w-[calc(100vw-2rem)] sm:max-w-sm"
 		>
 			{toasts.map((toast) => (
 				<ToastItem key={toast.id} toast={toast} />

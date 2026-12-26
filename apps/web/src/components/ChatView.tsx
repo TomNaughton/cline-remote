@@ -44,7 +44,7 @@ export function ChatView() {
 				<div>
 					<p className="text-base font-medium text-slate-300">Select a session</p>
 					<p className="mt-1 text-sm text-slate-500">
-						Pick a session on the left or type a message below to start a new one.
+						Pick a session from the sidebar or type a message below to start a new one.
 					</p>
 				</div>
 			</div>
@@ -106,7 +106,7 @@ export function ChatView() {
 						setPinned(true);
 						scrollToBottom();
 					}}
-					className="absolute bottom-22 left-1/2 -translate-x-1/2 rounded-full border border-slate-700 bg-slate-900/95 px-3 py-1 text-xs font-medium text-slate-200 shadow-lg hover:bg-slate-800"
+					className="absolute bottom-22 left-1/2 -translate-x-1/2 rounded-full border border-slate-700 bg-slate-900/95 px-3 py-1 text-xs font-medium text-slate-200 shadow-lg hover:bg-slate-800 pointer-coarse:min-h-11"
 				>
 					Jump to latest
 				</button>

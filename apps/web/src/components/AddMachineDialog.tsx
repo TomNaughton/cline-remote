@@ -1,6 +1,7 @@
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { api, HttpError, type PairingTokenResponse } from "../api/http";
 import { useAppStore } from "../lib/store";
+import { useFocusTrap } from "../lib/use-focus-trap";
 
 export interface TokenDetails {
 	token: string;
@@ -33,7 +34,7 @@ function CopyableCommand({ label, command }: { label: string; command: string })
 				<button
 					type="button"
 					onClick={() => void copy()}
-					className="rounded border border-slate-700 px-2 py-0.5 text-[11px] font-medium text-slate-300 hover:bg-slate-800 hover:text-slate-100"
+					className="rounded border border-slate-700 px-2 py-0.5 text-[11px] font-medium text-slate-300 hover:bg-slate-800 hover:text-slate-100 pointer-coarse:min-h-11 pointer-coarse:px-3"
 				>
 					{copied ? "Copied" : "Copy"}
 				</button>
@@ -68,29 +69,27 @@ interface DialogFrameProps {
 	children: ReactNode;
 }
 
-/** Simple centered modal frame (backdrop click / Esc close). */
+/** Centered modal frame (backdrop click / Esc close, focus-trapped while open). */
 export function DialogFrame({ title, onClose, children }: DialogFrameProps) {
-	useEffect(() => {
-		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key === "Escape") onClose();
-		};
-		document.addEventListener("keydown", onKeyDown);
-		return () => document.removeEventListener("keydown", onKeyDown);
-	}, [onClose]);
+	const dialogRef = useRef<HTMLDivElement>(null);
+	useFocusTrap(true, dialogRef, onClose);
 
 	return (
 		<div className="fixed inset-0 z-50 flex items-center justify-center p-4">
 			<button
 				type="button"
 				aria-label="Close dialog"
+				tabIndex={-1}
 				onClick={onClose}
 				className="absolute inset-0 bg-black/65"
 			/>
 			<div
+				ref={dialogRef}
 				role="dialog"
 				aria-modal="true"
 				aria-label={title}
-				className="relative z-10 flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-slate-800 bg-slate-900 shadow-2xl"
+				tabIndex={-1}
+				className="relative z-10 flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-slate-800 bg-slate-900 shadow-2xl outline-none"
 			>
 				<div className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
 					<h3 className="text-sm font-semibold text-slate-100">{title}</h3>
@@ -98,7 +97,7 @@ export function DialogFrame({ title, onClose, children }: DialogFrameProps) {
 						type="button"
 						onClick={onClose}
 						aria-label="Close"
-						className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+						className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100 pointer-coarse:flex pointer-coarse:h-11 pointer-coarse:w-11 pointer-coarse:items-center pointer-coarse:justify-center"
 					>
 						<svg
 							viewBox="0 0 24 24"
@@ -189,7 +188,7 @@ export function AddMachineDialog({ open, onClose }: AddMachineDialogProps) {
 						<button
 							type="button"
 							onClick={onClose}
-							className="rounded-lg bg-sky-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-sky-500"
+							className="rounded-lg bg-sky-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-sky-500 pointer-coarse:min-h-11"
 						>
 							Done
 						</button>
@@ -209,7 +208,7 @@ export function AddMachineDialog({ open, onClose }: AddMachineDialogProps) {
 							maxLength={80}
 							placeholder="e.g. build-box"
 							disabled={pending}
-							className="mt-2 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:border-sky-500 focus:ring-2 focus:ring-sky-500/30 disabled:opacity-60"
+							className="mt-2 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:border-sky-500 focus:ring-2 focus:ring-sky-500/30 disabled:opacity-60 pointer-coarse:min-h-11"
 						/>
 						<p className="mt-1 text-xs text-slate-500">
 							A label for the machine running `cline-remote-agent`.
@@ -228,14 +227,14 @@ export function AddMachineDialog({ open, onClose }: AddMachineDialogProps) {
 							type="button"
 							onClick={onClose}
 							disabled={pending}
-							className="rounded-lg border border-slate-700 px-3 py-1.5 text-sm font-medium text-slate-300 hover:bg-slate-800 hover:text-slate-100 disabled:opacity-50"
+							className="rounded-lg border border-slate-700 px-3 py-1.5 text-sm font-medium text-slate-300 hover:bg-slate-800 hover:text-slate-100 disabled:opacity-50 pointer-coarse:min-h-11"
 						>
 							Cancel
 						</button>
 						<button
 							type="submit"
 							disabled={pending || name.trim().length === 0}
-							className="rounded-lg bg-sky-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
+							className="rounded-lg bg-sky-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-50 pointer-coarse:min-h-11"
 						>
 							{pending ? "Creating…" : "Generate pairing token"}
 						</button>

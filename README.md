@@ -266,9 +266,18 @@ Register-ScheduledTask -TaskName "ClineRemoteAgent" -Action $action -Trigger $tr
 
 ### Choosing a session workspace
 
-The agent advertises the workspaces given with `--workspace` (repeatable; the first one is the default). For a new session the composer shows a **Workspace** picker with those workspaces plus a **Custom path…** entry:
+A PC connection is workspace-agnostic: the machine card in the **Machines** sidebar is just the
+computer running `cline-remote-agent`, and each session records its own workspace. The **Sessions**
+sidebar groups sessions by workspace under collapsible headers (folder name, session count, full
+path on hover), so sessions in the same workspace stay together even when other workspaces appear
+between them in the history.
 
-- pick a configured workspace, or
+The agent advertises the workspaces given with `--workspace` (repeatable; the first one is the
+default). For a new session the composer shows a **Workspace** picker with those configured
+workspaces, every workspace already used by a session on this machine, and a **Custom path…**
+entry:
+
+- pick a workspace from the list, or
 - choose **Custom path…** and type an absolute directory on the agent machine — or pick it with the **Browse…** folder picker, which lists directories on the agent machine through the `workspace.dirs` RPC (directories only; Home / configured workspaces / Windows drive shortcuts included).
 
 The agent validates the path when the session starts (absolute, existing directory) and the session's `workspaceRoot`/`cwd` become that directory. Active sessions show their recorded workspace read-only. As before, a workspace must be on Cline's shared trust list (`~/.cline/data/settings/trusted-workspaces.json`) for tools to run in it.

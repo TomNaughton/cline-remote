@@ -152,7 +152,7 @@ export function ApprovalModal({
 									onClick={onPrev}
 									aria-label="Previous approval"
 									disabled={onPrev === undefined}
-									className="rounded border border-slate-700 px-1.5 py-0.5 hover:bg-slate-800 disabled:opacity-40"
+									className="rounded border border-slate-700 px-1.5 py-0.5 hover:bg-slate-800 disabled:opacity-40 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
 								>
 									‹
 								</button>
@@ -164,7 +164,7 @@ export function ApprovalModal({
 									onClick={onNext}
 									aria-label="Next approval"
 									disabled={onNext === undefined}
-									className="rounded border border-slate-700 px-1.5 py-0.5 hover:bg-slate-800 disabled:opacity-40"
+									className="rounded border border-slate-700 px-1.5 py-0.5 hover:bg-slate-800 disabled:opacity-40 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
 								>
 									›
 								</button>
@@ -205,7 +205,7 @@ export function ApprovalModal({
 								maxLength={2000}
 								placeholder="e.g. wrong file"
 								disabled={submitting}
-								className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:border-sky-500 focus:ring-2 focus:ring-sky-500/30 disabled:opacity-60"
+								className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:border-sky-500 focus:ring-2 focus:ring-sky-500/30 disabled:opacity-60 pointer-coarse:min-h-11"
 							/>
 						</div>
 					)}
@@ -225,7 +225,7 @@ export function ApprovalModal({
 									setReason("");
 								}}
 								disabled={submitting}
-								className="rounded-lg border border-slate-700 px-3 py-2 text-sm font-medium text-slate-300 hover:bg-slate-800 disabled:opacity-50"
+								className="rounded-lg border border-slate-700 px-3 py-2 text-sm font-medium text-slate-300 hover:bg-slate-800 disabled:opacity-50 pointer-coarse:min-h-11"
 							>
 								Cancel
 							</button>
@@ -233,7 +233,7 @@ export function ApprovalModal({
 								type="button"
 								onClick={() => void respond(false, reason.trim() || undefined)}
 								disabled={submitting}
-								className="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-500 disabled:opacity-50"
+								className="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-500 disabled:opacity-50 pointer-coarse:min-h-11"
 							>
 								{reason.trim().length > 0 ? "Reject with reason" : "Reject"}
 							</button>
@@ -244,7 +244,7 @@ export function ApprovalModal({
 								type="button"
 								onClick={() => setRejecting(true)}
 								disabled={submitting}
-								className="rounded-lg border border-red-800 px-4 py-2 text-sm font-semibold text-red-300 hover:bg-red-950/60 disabled:opacity-50"
+								className="rounded-lg border border-red-800 px-4 py-2 text-sm font-semibold text-red-300 hover:bg-red-950/60 disabled:opacity-50 pointer-coarse:min-h-11"
 							>
 								Reject
 							</button>
@@ -252,7 +252,7 @@ export function ApprovalModal({
 								type="button"
 								onClick={() => void respond(true)}
 								disabled={submitting}
-								className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+								className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-50 pointer-coarse:min-h-11"
 							>
 								{submitting ? "Approving…" : "Approve"}
 							</button>
