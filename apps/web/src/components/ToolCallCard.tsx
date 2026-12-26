@@ -1,6 +1,7 @@
 import type { ToolEventView } from "@cline-remote/protocol";
 import { useState } from "react";
 import { prettyJson } from "../lib/format";
+import { describeToolCall } from "../lib/tool-summary";
 
 const MAX_JSON_BYTES = 20_000;
 
@@ -85,7 +86,7 @@ function JsonBlock({ label, value }: { label: string; value: unknown }) {
 				<button
 					type="button"
 					onClick={() => setShowAll(true)}
-					className="mt-1 text-xs font-medium text-sky-400 hover:underline"
+					className="mt-1 text-xs font-medium text-sky-400 hover:underline pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center"
 				>
 					Show all ({Math.round(new TextEncoder().encode(full).length / 1024)} kB)
 				</button>
@@ -94,10 +95,14 @@ function JsonBlock({ label, value }: { label: string; value: unknown }) {
 	);
 }
 
-/** Collapsible card for one tool call: name, state badge, pretty JSON input/output/error. */
+/**
+ * Collapsible card for one tool call: compact header with the tool name, a short description of
+ * what it is doing and the state badge; expanding reveals pretty JSON input/output/error.
+ */
 export function ToolCallCard({ tool }: { tool: ToolEventView }) {
-	const [open, setOpen] = useState(true);
+	const [open, setOpen] = useState(false);
 	const badge = STATE_BADGE[tool.state];
+	const description = describeToolCall(tool);
 	const hasDetails =
 		tool.input !== undefined || tool.output !== undefined || tool.error !== undefined;
 
@@ -107,7 +112,7 @@ export function ToolCallCard({ tool }: { tool: ToolEventView }) {
 				type="button"
 				onClick={() => setOpen((value) => !value)}
 				aria-expanded={open}
-				className="flex w-full items-center gap-2 px-3 py-2 text-left"
+				className="flex w-full items-center gap-2 px-3 py-2 text-left pointer-coarse:min-h-11"
 			>
 				<svg
 					viewBox="0 0 24 24"
@@ -133,11 +138,12 @@ export function ToolCallCard({ tool }: { tool: ToolEventView }) {
 				>
 					<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-2.4 2.6-2.6z" />
 				</svg>
-				<span className="min-w-0 flex-1 truncate font-mono text-xs text-slate-200">
+				<span className="max-w-[45%] shrink-0 truncate font-mono text-xs text-slate-200">
 					{tool.name}
 				</span>
+				<span className="min-w-0 flex-1 truncate text-xs text-slate-400">{description}</span>
 				<span
-					className={`flex shrink-0 items-center gap-1 text-[11px] font-medium ${badge.className}`}
+					className={`flex shrink-0 items-center gap-1 text-[11px] font-medium pointer-coarse:text-xs ${badge.className}`}
 				>
 					<StateIcon state={tool.state} />
 					{badge.label}
