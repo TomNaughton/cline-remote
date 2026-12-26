@@ -49,6 +49,11 @@ export interface AgentRuntime {
 		ctx: { notify: (text: string) => void },
 	): Promise<{ sessionId: string }>;
 	sendMessage(params: SendParams): Promise<void>;
+	/**
+	 * Adopts a session driven by another Cline client into the Hub without sending a prompt, so
+	 * later web turns stream through the Hub. No-op when the Hub already hosts the session.
+	 */
+	takeOverSession(sessionId: string): Promise<void>;
 	abort(sessionId: string): Promise<void>;
 	stopSession(sessionId: string): Promise<void>;
 	deleteSession(sessionId: string): Promise<boolean>;

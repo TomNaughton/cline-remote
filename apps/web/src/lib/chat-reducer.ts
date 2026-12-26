@@ -3,6 +3,12 @@ import type { ChatEvent, ChatMessage, ToolEventView, Usage } from "@cline-remote
 export interface ChatState {
 	messages: ChatMessage[];
 	streaming: boolean;
+	/**
+	 * True while stream content (deltas / tool events) is actively arriving for the current turn.
+	 * `streaming === true && streamingContent !== true` means the model has not produced its next
+	 * chunk yet (Cline-style "thinking" gap, also the whole mirrored turn of a VS Code session).
+	 */
+	streamingContent?: boolean;
 	statusLine?: string;
 	lastUsage?: Usage;
 	lastError?: string;
@@ -11,7 +17,7 @@ export interface ChatState {
 const REDACTED_REASONING = "[reasoning redacted]";
 
 export function emptyChatState(): ChatState {
-	return { messages: [], streaming: false };
+	return { messages: [], streaming: false, streamingContent: false };
 }
 
 function nextMessageId(state: ChatState, role: ChatMessage["role"]): string {
@@ -81,10 +87,16 @@ export function applyChatEvent(state: ChatState, event: ChatEvent): ChatState {
 				return {
 					...state,
 					streaming: true,
+					streamingContent: true,
 					messages: [...state.messages.slice(0, -1), { ...last, text: last.text + event.text }],
 				};
 			}
-			return { ...state, streaming: true, messages: appendMessage(state, "assistant", event.text) };
+			return {
+				...state,
+				streaming: true,
+				streamingContent: true,
+				messages: appendMessage(state, "assistant", event.text),
+			};
 		}
 
 		case "reasoning.delta": {
@@ -94,6 +106,7 @@ export function applyChatEvent(state: ChatState, event: ChatEvent): ChatState {
 				return {
 					...state,
 					streaming: true,
+					streamingContent: true,
 					messages: [
 						...state.messages.slice(0, -1),
 						{ ...last, reasoning: `${last.reasoning ?? ""}${chunk}` },
@@ -106,7 +119,12 @@ export function applyChatEvent(state: ChatState, event: ChatEvent): ChatState {
 				text: "",
 				reasoning: chunk,
 			};
-			return { ...state, streaming: true, messages: [...state.messages, created] };
+			return {
+				...state,
+				streaming: true,
+				streamingContent: true,
+				messages: [...state.messages, created],
+			};
 		}
 
 		case "tool.started": {
@@ -115,28 +133,34 @@ export function applyChatEvent(state: ChatState, event: ChatEvent): ChatState {
 				state: "input-available" as const,
 				...(event.input !== undefined ? { input: event.input } : {}),
 			};
-			return upsertToolEvent(
-				state,
-				event.toolCallId,
-				() => ({ id: event.toolCallId, toolCallId: event.toolCallId, ...fields }),
-				(existing) => ({ ...existing, ...fields }),
-			);
+			return {
+				...upsertToolEvent(
+					state,
+					event.toolCallId,
+					() => ({ id: event.toolCallId, toolCallId: event.toolCallId, ...fields }),
+					(existing) => ({ ...existing, ...fields }),
+				),
+				streamingContent: true,
+			};
 		}
 
 		case "tool.updated": {
 			const fields = { ...(event.output !== undefined ? { output: event.output } : {}) };
-			return upsertToolEvent(
-				state,
-				event.toolCallId,
-				() => ({
-					id: event.toolCallId,
-					toolCallId: event.toolCallId,
-					name: event.toolName,
-					state: "input-available",
-					...fields,
-				}),
-				(existing) => ({ ...existing, ...fields }),
-			);
+			return {
+				...upsertToolEvent(
+					state,
+					event.toolCallId,
+					() => ({
+						id: event.toolCallId,
+						toolCallId: event.toolCallId,
+						name: event.toolName,
+						state: "input-available",
+						...fields,
+					}),
+					(existing) => ({ ...existing, ...fields }),
+				),
+				streamingContent: true,
+			};
 		}
 
 		case "tool.completed": {
@@ -146,21 +170,28 @@ export function applyChatEvent(state: ChatState, event: ChatEvent): ChatState {
 				...(event.output !== undefined ? { output: event.output } : {}),
 				...(event.error !== undefined ? { error: event.error } : {}),
 			};
-			return upsertToolEvent(
-				state,
-				event.toolCallId,
-				() => ({
-					id: event.toolCallId,
-					toolCallId: event.toolCallId,
-					name: event.toolName,
-					...fields,
-				}),
-				(existing) => ({ ...existing, ...fields }),
-			);
+			return {
+				...upsertToolEvent(
+					state,
+					event.toolCallId,
+					() => ({
+						id: event.toolCallId,
+						toolCallId: event.toolCallId,
+						name: event.toolName,
+						...fields,
+					}),
+					(existing) => ({ ...existing, ...fields }),
+				),
+				streamingContent: true,
+			};
 		}
 
 		case "media":
-			return { ...state, messages: appendMessage(state, "meta", mediaToText(event.media)) };
+			return {
+				...state,
+				streamingContent: true,
+				messages: appendMessage(state, "meta", mediaToText(event.media)),
+			};
 
 		case "notice":
 			return { ...state, statusLine: event.text };
@@ -169,32 +200,41 @@ export function applyChatEvent(state: ChatState, event: ChatEvent): ChatState {
 			return {
 				...state,
 				streaming: false,
+				streamingContent: false,
 				statusLine: undefined,
 				...(event.usage !== undefined ? { lastUsage: event.usage } : {}),
 			};
 
 		case "turn.error":
 			if (event.recoverable) {
-				return { ...state, messages: appendMessage(state, "meta", event.message) };
+				return {
+					...state,
+					streamingContent: false,
+					messages: appendMessage(state, "meta", event.message),
+				};
 			}
-			return { ...state, streaming: false, lastError: event.message };
+			return { ...state, streaming: false, streamingContent: false, lastError: event.message };
 
 		case "session.status":
 			return {
 				...state,
 				statusLine: event.status,
 				streaming: event.status === "running",
+				streamingContent: false,
 			};
 
 		case "session.ended":
-			return { ...state, streaming: false };
+			return { ...state, streaming: false, streamingContent: false };
 
 		case "message.upsert": {
+			// A settled, complete message from the transcript mirror: content is not streaming
+			// (the turn keeps its `streaming` flag until a session.status event flips it).
 			const incoming = event.message;
 			const index = state.messages.findIndex((message) => message.id === incoming.id);
 			if (index >= 0) {
 				return {
 					...state,
+					streamingContent: false,
 					messages: [
 						...state.messages.slice(0, index),
 						incoming,
@@ -202,7 +242,7 @@ export function applyChatEvent(state: ChatState, event: ChatEvent): ChatState {
 					],
 				};
 			}
-			return { ...state, messages: [...state.messages, incoming] };
+			return { ...state, streamingContent: false, messages: [...state.messages, incoming] };
 		}
 
 		default: {
@@ -222,5 +262,6 @@ export function hydrate(messages: ChatMessage[]): ChatState {
 				: {}),
 		})),
 		streaming: false,
+		streamingContent: false,
 	};
 }

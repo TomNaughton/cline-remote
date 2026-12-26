@@ -62,6 +62,17 @@ export const AGENT_RPC = {
 		result: z.object({ accepted: z.literal(true) }),
 		mode: "dispatch",
 	},
+	/**
+	 * Adopts a session that another Cline client drives (e.g. the VS Code extension) into the Hub's
+	 * session host without sending a prompt, so subsequent web turns and their streaming events
+	 * (including reasoning) flow through the Hub. No-op when the Hub already hosts the session.
+	 */
+	"sessions.takeOver": {
+		params: z.object({ sessionId: z.string().min(1) }),
+		result: z.object({ ok: z.literal(true) }),
+		mode: "request",
+		timeoutMs: 60_000,
+	},
 	"sessions.abort": {
 		params: z.object({ sessionId: z.string().min(1) }),
 		result: z.object({ ok: z.literal(true) }),

@@ -27,6 +27,9 @@ export function ChatView() {
 	// Follow new content only while the user is pinned to the bottom.
 	const lastMessage = chat.messages[chat.messages.length - 1];
 	const followKey = `${chat.messages.length}:${lastMessage?.text.length ?? 0}:${lastMessage?.reasoning?.length ?? 0}:${lastMessage?.toolEvents?.length ?? 0}`;
+	// A turn is running but no stream content has arrived yet (model "thinking" gap — for mirrored
+	// VS Code sessions this is the whole model round-trip, since transcripts are persisted whole).
+	const thinking = chat.streaming && chat.streamingContent !== true;
 	// biome-ignore lint/correctness/useExhaustiveDependencies: followKey triggers the scroll as streamed content grows.
 	useEffect(() => {
 		if (!pinned) return;
@@ -71,9 +74,28 @@ export function ChatView() {
 							<UsageBadge usage={chat.lastUsage} />
 						</div>
 					)}
-					{chat.statusLine !== undefined && chat.statusLine.length > 0 && (
-						<p className="text-xs text-slate-500">{chat.statusLine}</p>
+					{thinking && (
+						<div className="flex items-center gap-2 pl-1 text-xs text-slate-400" aria-live="polite">
+							<svg
+								viewBox="0 0 24 24"
+								width="12"
+								height="12"
+								fill="none"
+								stroke="currentColor"
+								strokeWidth="3"
+								aria-hidden="true"
+								className="h-3 w-3 animate-spin text-sky-400"
+							>
+								<path d="M12 3a9 9 0 1 0 9 9" strokeLinecap="round" />
+							</svg>
+							<span className="animate-pulse">Cline is thinking…</span>
+						</div>
 					)}
+					{chat.statusLine !== undefined &&
+						chat.statusLine.length > 0 &&
+						!(thinking && chat.statusLine === "running") && (
+							<p className="text-xs text-slate-500">{chat.statusLine}</p>
+						)}
 				</div>
 			</div>
 

@@ -1,3 +1,4 @@
+import { type FSWatcher, watch } from "node:fs";
 import type { ChatMessage, SessionSummary } from "@cline-remote/protocol";
 import type { AgentLogger } from "./logger.js";
 import type { NormalizedSessionEvent } from "./runtime.js";
@@ -14,6 +15,13 @@ export interface ExternalSessionWatcherOptions {
 	logger: AgentLogger;
 	/** Poll cadence (ms). Defaults to 1500. */
 	pollIntervalMs?: number;
+	/**
+	 * Directory watched recursively (e.g. `<dataDir>/sessions`) to trigger an immediate rescan when
+	 * another client persists a transcript. The interval poll stays active as a fallback.
+	 */
+	watchDir?: string;
+	/** Debounce window for coalescing filesystem events into one rescan (ms). Defaults to 150. */
+	watchDebounceMs?: number;
 	/** How many sessions to list per poll. Defaults to 50. */
 	sessionLimit?: number;
 	/** Max sessions whose transcripts are cached in memory. Defaults to 10. */
@@ -21,6 +29,7 @@ export interface ExternalSessionWatcherOptions {
 }
 
 const DEFAULT_POLL_INTERVAL_MS = 1_500;
+const DEFAULT_WATCH_DEBOUNCE_MS = 150;
 const DEFAULT_SESSION_LIMIT = 50;
 const DEFAULT_MAX_CACHED_SESSIONS = 10;
 /** Upper bound of `message.upsert` events emitted per session per poll (flood guard). */
@@ -69,6 +78,9 @@ export class ExternalSessionWatcher {
 	private readonly opts: ExternalSessionWatcherOptions;
 	private readonly snapshots = new Map<string, SessionSnapshot>();
 	private timer: NodeJS.Timeout | undefined;
+	private fsWatcher: FSWatcher | undefined;
+	private watchDebounceTimer: NodeJS.Timeout | undefined;
+	private rescanRequested = false;
 	private polling = false;
 	private stopped = true;
 
@@ -79,11 +91,13 @@ export class ExternalSessionWatcher {
 	start(): void {
 		if (!this.stopped) return;
 		this.stopped = false;
+		this.startWatching();
 		this.schedule();
 	}
 
 	stop(): void {
 		this.stopped = true;
+		this.stopWatching();
 		if (this.timer !== undefined) {
 			clearTimeout(this.timer);
 			this.timer = undefined;
@@ -102,7 +116,11 @@ export class ExternalSessionWatcher {
 
 	/** Runs one poll pass. Never throws; exposed for tests. */
 	async pollOnce(): Promise<void> {
-		if (this.polling) return;
+		if (this.polling) {
+			// A filesystem event or interval tick arrived mid-poll: rescan once the current pass ends.
+			this.rescanRequested = true;
+			return;
+		}
 		this.polling = true;
 		try {
 			const sessions = await this.opts.listSessions(
@@ -120,7 +138,60 @@ export class ExternalSessionWatcher {
 			this.opts.logger.debug("external session poll failed", { err: messageOf(error) });
 		} finally {
 			this.polling = false;
+			if (this.rescanRequested && !this.stopped) {
+				this.rescanRequested = false;
+				this.scheduleWatchPoll();
+			}
 		}
+	}
+
+	/**
+	 * Watches the shared sessions directory so persisted transcripts are picked up within the
+	 * debounce window instead of waiting for the next interval tick. Failures (missing dir,
+	 * unsupported recursive watch) degrade gracefully to polling only.
+	 */
+	private startWatching(): void {
+		const dir = this.opts.watchDir;
+		if (dir === undefined || dir.length === 0 || this.fsWatcher !== undefined) return;
+		try {
+			const watcher = watch(dir, { recursive: true }, () => this.scheduleWatchPoll());
+			watcher.on("error", (error) => {
+				this.opts.logger.debug("external session watch failed; polling only", {
+					err: messageOf(error),
+				});
+				this.stopWatching();
+			});
+			watcher.unref?.();
+			this.fsWatcher = watcher;
+		} catch (error) {
+			this.opts.logger.debug("external session watch unavailable; polling only", {
+				err: messageOf(error),
+			});
+		}
+	}
+
+	private stopWatching(): void {
+		if (this.fsWatcher !== undefined) {
+			try {
+				this.fsWatcher.close();
+			} catch {
+				// Already closed.
+			}
+			this.fsWatcher = undefined;
+		}
+		if (this.watchDebounceTimer !== undefined) {
+			clearTimeout(this.watchDebounceTimer);
+			this.watchDebounceTimer = undefined;
+		}
+	}
+
+	private scheduleWatchPoll(): void {
+		if (this.stopped || this.watchDebounceTimer !== undefined) return;
+		this.watchDebounceTimer = setTimeout(() => {
+			this.watchDebounceTimer = undefined;
+			void this.pollOnce();
+		}, this.opts.watchDebounceMs ?? DEFAULT_WATCH_DEBOUNCE_MS);
+		this.watchDebounceTimer.unref?.();
 	}
 
 	private async checkSession(session: SessionSummary): Promise<void> {

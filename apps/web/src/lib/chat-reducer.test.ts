@@ -170,6 +170,30 @@ describe("chat-reducer", () => {
 		expect(fatal.messages).toHaveLength(1);
 	});
 
+	it("tracks whether stream content is actively arriving", () => {
+		const runningState = applyChatEvent(emptyChatState(), {
+			type: "session.status",
+			status: "running",
+		});
+		expect(runningState.streaming).toBe(true);
+		expect(runningState.streamingContent).toBe(false);
+
+		const reasoning = applyChatEvent(runningState, { type: "reasoning.delta", text: "thinking" });
+		expect(reasoning.streamingContent).toBe(true);
+
+		const upserted = applyChatEvent(reasoning, {
+			type: "message.upsert",
+			message: { id: "m1", role: "assistant", text: "settled" },
+		});
+		// A complete message is settled content: the turn is still running, but nothing streams.
+		expect(upserted.streaming).toBe(true);
+		expect(upserted.streamingContent).toBe(false);
+
+		const done = applyChatEvent(upserted, { type: "turn.done" });
+		expect(done.streaming).toBe(false);
+		expect(done.streamingContent).toBe(false);
+	});
+
 	it("tracks streaming from session.status and session.ended", () => {
 		const idle = run([running, { type: "session.status", status: "idle" }]);
 		expect(idle.streaming).toBe(false);

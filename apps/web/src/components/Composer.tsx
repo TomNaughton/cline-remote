@@ -43,6 +43,7 @@ export function Composer() {
 	const send = useAppStore((state) => state.actions.send);
 	const abort = useAppStore((state) => state.actions.abort);
 	const stopSession = useAppStore((state) => state.actions.stopSession);
+	const takeOverSession = useAppStore((state) => state.actions.takeOverSession);
 	const clearError = useAppStore((state) => state.actions.clearError);
 	const loadCatalog = useAppStore((state) => state.actions.loadCatalog);
 	const loadModels = useAppStore((state) => state.actions.loadModels);
@@ -55,6 +56,7 @@ export function Composer() {
 	const [autoApproveTools, setAutoApproveTools] = useState(false);
 	const [reasonLevel, setReasonLevel] = useState<ReasonLevel>("none");
 	const [submitting, setSubmitting] = useState(false);
+	const [takingOver, setTakingOver] = useState(false);
 	const textareaRef = useRef<HTMLTextAreaElement>(null);
 	/** Session whose provider/model/reasoning is currently reflected by the dropdowns. */
 	const syncedSessionRef = useRef<string | undefined>(undefined);
@@ -184,6 +186,23 @@ export function Composer() {
 		modelId.length > 0 &&
 		usableProviders.length > 0 &&
 		!catalogUnavailable;
+
+	// Sessions another client drives (e.g. the VS Code extension) can be adopted into the hub for
+	// token-level streaming; hidden for hub-created sessions and while a turn is running.
+	const canTakeOver =
+		activeSession !== undefined &&
+		activeSession.source !== undefined &&
+		activeSession.source !== "web" &&
+		!streaming;
+
+	const handleTakeOver = async () => {
+		setTakingOver(true);
+		try {
+			await takeOverSession();
+		} finally {
+			setTakingOver(false);
+		}
+	};
 
 	const handleProviderChange = (id: string) => {
 		setProviderId(id);
@@ -332,6 +351,18 @@ export function Composer() {
 						/>
 						Auto-approve tools
 					</label>
+
+					{canTakeOver && (
+						<button
+							type="button"
+							onClick={() => void handleTakeOver()}
+							disabled={takingOver}
+							title="Adopt this session into the Cline hub so new turns stream live (thinking included)"
+							className="ml-auto rounded-md border border-sky-800 bg-sky-950/50 px-2 py-1 text-xs font-medium text-sky-300 hover:bg-sky-900/60 disabled:opacity-50"
+						>
+							{takingOver ? "Taking over…" : "Take over in Hub"}
+						</button>
+					)}
 				</div>
 
 				<div className="flex items-end gap-2">

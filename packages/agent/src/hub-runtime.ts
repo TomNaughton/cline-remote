@@ -234,6 +234,16 @@ interface ConnectionOverrides {
 	reasonLevel?: ReasonLevel;
 }
 
+interface AdoptSessionInput {
+	sessionId: string;
+	providerId?: string;
+	modelId?: string;
+	reasonLevel?: ReasonLevel;
+	mode?: "act" | "plan";
+	/** Pre-fetched session record (skips the redundant `cline.get` when the caller already has it). */
+	record?: SessionRecordLike;
+}
+
 function connectionOverridesOf(params: SendParams): ConnectionOverrides | undefined {
 	const overrides: ConnectionOverrides = {};
 	if (params.providerId !== undefined) overrides.providerId = params.providerId;
@@ -546,6 +556,7 @@ export class ClineHubRuntime implements AgentRuntime {
 				emit: (event) => this.emit(event),
 				isHubManaged: (sessionId) => this.hubManagedSessions.has(sessionId),
 				logger: this.logger,
+				watchDir: join(this.resolveDataDir(), "sessions"),
 				...(this.opts.externalSessionPollMs !== undefined
 					? { pollIntervalMs: this.opts.externalSessionPollMs }
 					: {}),
@@ -678,6 +689,12 @@ export class ClineHubRuntime implements AgentRuntime {
 		return this.providerSettings;
 	}
 
+	/** The Cline data dir in effect: `--data-dir`, then `CLINE_DATA_DIR`, then `~/.cline/data`. */
+	private resolveDataDir(): string {
+		const envDataDir = (process.env.CLINE_DATA_DIR ?? "").trim();
+		return this.opts.dataDir ?? (envDataDir.length > 0 ? envDataDir : defaultClineDataDir());
+	}
+
 	private async handleApprovalRequest(request: ToolApprovalRequest): Promise<ToolApprovalResult> {
 		const handler = this.approvalHandler;
 		if (!handler) return { approved: false, reason: "No approver configured." };
@@ -750,7 +767,13 @@ export class ClineHubRuntime implements AgentRuntime {
 			// in-process controller). Adopt it into the hub host — seeded from its persisted
 			// transcript — and retry the send so the web can drive it.
 			try {
-				await this.adoptSession(cline, params);
+				await this.adoptSession(cline, {
+					sessionId: params.sessionId,
+					...(params.providerId !== undefined ? { providerId: params.providerId } : {}),
+					...(params.modelId !== undefined ? { modelId: params.modelId } : {}),
+					...(params.reasonLevel !== undefined ? { reasonLevel: params.reasonLevel } : {}),
+					mode: params.mode,
+				});
 			} catch (adoptError) {
 				this.emitTurnError(params.sessionId, adoptError, "failed to adopt session");
 				throw adoptError;
@@ -840,11 +863,11 @@ export class ClineHubRuntime implements AgentRuntime {
 	 * `send`/`abort`/`stop`/connection updates and approval routing work exactly like for
 	 * hub-created sessions.
 	 */
-	private async adoptSession(cline: ClineCore, params: SendParams): Promise<void> {
-		const sessionId = params.sessionId;
-		const record = (await cline.get(sessionId).catch(() => undefined)) as
-			| SessionRecordLike
-			| undefined;
+	private async adoptSession(cline: ClineCore, input: AdoptSessionInput): Promise<void> {
+		const sessionId = input.sessionId;
+		const record =
+			input.record ??
+			((await cline.get(sessionId).catch(() => undefined)) as SessionRecordLike | undefined);
 		if (record === undefined) {
 			throw new ProtocolError("rpc_failed", `Session ${sessionId} was not found.`);
 		}
@@ -856,12 +879,12 @@ export class ClineHubRuntime implements AgentRuntime {
 			);
 		}
 		const providerId =
-			params.providerId ??
+			input.providerId ??
 			(typeof record.provider === "string" && record.provider.length > 0
 				? record.provider
 				: undefined);
 		const modelId =
-			params.modelId ??
+			input.modelId ??
 			(typeof record.model === "string" && record.model.length > 0 ? record.model : undefined);
 		if (providerId === undefined || modelId === undefined) {
 			throw new ProtocolError(
@@ -878,14 +901,15 @@ export class ClineHubRuntime implements AgentRuntime {
 			typeof record.cwd === "string" && record.cwd.length > 0 ? record.cwd : workspaceRoot;
 		const source =
 			typeof record.source === "string" && record.source.length > 0 ? record.source : "web";
-		const reasonLevel = params.reasonLevel ?? normalizeReasonEffort(existingMetadata.reasonLevel);
+		const mode = input.mode ?? (existingMetadata.mode === "plan" ? "plan" : "act");
+		const reasonLevel = input.reasonLevel ?? normalizeReasonEffort(existingMetadata.reasonLevel);
 		const config: ClineCoreStartInput["config"] = {
 			sessionId,
 			workspaceRoot,
 			cwd,
 			providerId,
 			modelId,
-			mode: params.mode,
+			mode,
 			systemPrompt:
 				typeof existingMetadata.systemPrompt === "string" ? existingMetadata.systemPrompt : "",
 			...reasoningConfigFor(reasonLevel),
@@ -913,12 +937,43 @@ export class ClineHubRuntime implements AgentRuntime {
 			sessionMetadata: {
 				...existingMetadata,
 				source,
-				mode: params.mode,
+				mode,
 				autoApproveTools: false,
 				...(reasonLevel !== undefined ? { reasonLevel } : {}),
 			},
 		});
 		this.hubManagedSessions.add(result?.sessionId ?? sessionId);
+	}
+
+	/**
+	 * Adopts a session another Cline client runs (e.g. the VS Code extension) into the Hub without
+	 * sending a prompt, so subsequent web turns stream their events (including reasoning) through
+	 * the Hub. No-op when the Hub already hosts the session; refuses while another client is
+	 * mid-turn to avoid two writers.
+	 */
+	async takeOverSession(sessionId: string): Promise<void> {
+		const cline = this.requireCline();
+		try {
+			// An empty connection update succeeds only for sessions the hub's host owns.
+			await cline.updateSessionConnection(sessionId, {});
+			this.hubManagedSessions.add(sessionId);
+			return;
+		} catch (error) {
+			if (!isHubSessionNotFound(error)) throw error;
+		}
+		const record = (await cline.get(sessionId).catch(() => undefined)) as
+			| SessionRecordLike
+			| undefined;
+		if (record === undefined) {
+			throw new ProtocolError("rpc_failed", `Session ${sessionId} was not found.`);
+		}
+		if (record.status === "running") {
+			throw new ProtocolError(
+				"rpc_failed",
+				`Session ${sessionId} is running in another client; wait for the current turn to finish before taking it over.`,
+			);
+		}
+		await this.adoptSession(cline, { sessionId, record });
 	}
 
 	async abort(sessionId: string): Promise<void> {
@@ -993,11 +1048,8 @@ export class ClineHubRuntime implements AgentRuntime {
 			}
 			result.lastUsed = lastUsed;
 		}
-		const envDataDir = (process.env.CLINE_DATA_DIR ?? "").trim();
-		const dataDir =
-			this.opts.dataDir ?? (envDataDir.length > 0 ? envDataDir : defaultClineDataDir());
 		const defaults = buildProviderDefaults({
-			globalState: readGlobalState(dataDir),
+			globalState: readGlobalState(this.resolveDataDir()),
 			providerSettings: settingsByProvider,
 			...(lastUsed !== undefined ? { lastUsed } : {}),
 		});

@@ -250,6 +250,10 @@ describe("runAgent", () => {
 		expect(expectOk(await relay.rpc("sessions.messages", { sessionId: "sess-0" }))).toEqual({
 			messages: [],
 		});
+		expect(expectOk(await relay.rpc("sessions.takeOver", { sessionId: "sess-0" }))).toEqual({
+			ok: true,
+		});
+		expect(runtime.calls.some((call) => call.method === "takeOverSession")).toBe(true);
 
 		const catalog = expectOk(await relay.rpc("providers.catalog", {}));
 		expect(catalog).toEqual({

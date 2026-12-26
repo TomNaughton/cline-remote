@@ -190,6 +190,7 @@ export const rpcFixtures: RpcFixtureMap = {
 	"sessions.messages": { params: { sessionId: "s_1" }, result: { messages: [chatMessageFixture] } },
 	"sessions.create": { params: startSessionParamsFixture, result: { sessionId: "s_1" } },
 	"sessions.send": { params: sendParamsFixture, result: { accepted: true } },
+	"sessions.takeOver": { params: { sessionId: "s_1" }, result: { ok: true } },
 	"sessions.abort": { params: { sessionId: "s_1" }, result: { ok: true } },
 	"sessions.stop": { params: { sessionId: "s_1" }, result: { ok: true } },
 	"sessions.delete": { params: { sessionId: "s_1" }, result: { deleted: true } },

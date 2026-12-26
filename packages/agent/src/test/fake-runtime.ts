@@ -141,6 +141,10 @@ export class FakeRuntime implements AgentRuntime {
 		if (this.onSendMessage) await this.onSendMessage(params, this);
 	}
 
+	async takeOverSession(sessionId: string): Promise<void> {
+		this.record("takeOverSession", sessionId);
+	}
+
 	async abort(sessionId: string): Promise<void> {
 		this.record("abort", sessionId);
 		const session = this.findSession(sessionId);

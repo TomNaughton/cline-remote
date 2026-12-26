@@ -66,3 +66,31 @@ events. Consequences before this change:
 - React re-hydration and upserts align because `mapHistoryToChatMessages` ids are the persisted
   message ids.
 - A `message.upsert` carries the full message; the relay buffer caps at 500 events/session.
+
+## Follow-ups (implemented)
+
+### Thinking visibility while a session runs
+
+Investigation (code + live sampling of a running VS Code session at 250 ms cadence):
+
+- Hub-driven sessions stream `reasoning.delta` per chunk (hub `reasoning.delta` events from
+  `assistant-reasoning-delta` translations) — token-level thinking works in the web app.
+- The VS Code extension persists its transcript only when a model response completes
+  (`assistant-message` hook / `iteration_end`): during a multi-second generation nothing is
+  written anywhere readable, and the full thinking block lands atomically. Mirrored thinking is
+  therefore visible per LLM round-trip, not mid-stream.
+
+Implemented on top of that:
+
+- **`fs.watch`-accelerated mirroring**: `ExternalSessionWatcher` watches `<dataDir>/sessions`
+  recursively (150 ms debounce, rescan-while-polling coalescing) so each persisted round-trip is
+  delivered almost immediately; the interval poll stays as a fallback.
+- **"Cline is thinking…" indicator**: `ChatState.streamingContent` distinguishes "turn running
+  but no stream content arriving" (mirrored turns/gaps) from active delta streaming; `ChatView`
+  renders an animated indicator instead of the bare `running` status line.
+- **Take over in Hub**: new `sessions.takeOver` RPC (`ClineHubRuntime.takeOverSession`) adopts a
+  mirrored session without sending a prompt (no-op when already hosted; refused while another
+  client is mid-turn). The composer shows a **Take over in Hub** button for non-web sessions so
+  subsequent turns stream thinking token-by-token through the Hub.
+- Companion VS Code extension bridge for token-level thinking of VS Code-owned turns remains
+  roadmap (the extension's hooks expose tool/agent lifecycle events, not reasoning deltas).

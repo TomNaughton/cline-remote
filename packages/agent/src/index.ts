@@ -114,6 +114,11 @@ function createRpcHandler(
 				});
 				return { accepted: true };
 			}
+			case "sessions.takeOver": {
+				const p = params as AgentRpcParams<"sessions.takeOver">;
+				await runtime.takeOverSession(p.sessionId);
+				return { ok: true };
+			}
 			case "sessions.abort": {
 				const p = params as AgentRpcParams<"sessions.abort">;
 				await runtime.abort(p.sessionId);

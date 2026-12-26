@@ -702,6 +702,67 @@ describe("ClineHubRuntime", () => {
 		await expect(runtime.stopSession("vscode-3")).resolves.toBeUndefined();
 	});
 
+	it("takes over a mirrored session by adopting it into the hub", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness();
+		const notHosted = Object.assign(new Error("Unknown session: vscode-4"), {
+			code: "session_not_found",
+		});
+		fakeCline.updateSessionConnection.mockRejectedValueOnce(notHosted);
+		fakeCline.get.mockResolvedValueOnce({
+			sessionId: "vscode-4",
+			source: "vscode",
+			status: "completed",
+			provider: "openrouter",
+			model: "deepseek/deepseek-v4.1-flash-1214",
+			metadata: { mode: "plan", reasonLevel: "high" },
+		});
+		fakeCline.readMessages.mockResolvedValueOnce(plainTextHistory);
+		fakeCline.start.mockResolvedValueOnce({ sessionId: "vscode-4" });
+
+		await runtime.takeOverSession("vscode-4");
+
+		expect(fakeCline.start).toHaveBeenCalledWith(
+			expect.objectContaining({
+				source: "vscode",
+				interactive: true,
+				initialMessages: plainTextHistory,
+				config: expect.objectContaining({
+					sessionId: "vscode-4",
+					providerId: "openrouter",
+					modelId: "deepseek/deepseek-v4.1-flash-1214",
+					mode: "plan",
+					thinking: true,
+					reasoningEffort: "high",
+				}),
+			}),
+		);
+		expect(fakeCline.send).not.toHaveBeenCalled();
+	});
+
+	it("treats take-over as a no-op for hub-hosted sessions", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness();
+		await runtime.takeOverSession("sess-1");
+		expect(fakeCline.updateSessionConnection).toHaveBeenCalledWith("sess-1", {});
+		expect(fakeCline.start).not.toHaveBeenCalled();
+	});
+
+	it("refuses to take over a session another client is running", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness();
+		const notHosted = Object.assign(new Error("Unknown session: vscode-5"), {
+			code: "session_not_found",
+		});
+		fakeCline.updateSessionConnection.mockRejectedValueOnce(notHosted);
+		fakeCline.get.mockResolvedValueOnce({
+			sessionId: "vscode-5",
+			source: "vscode",
+			status: "running",
+			provider: "openrouter",
+			model: "deepseek/deepseek-v4.1-flash-1214",
+		});
+		await expect(runtime.takeOverSession("vscode-5")).rejects.toThrow(/running in another client/);
+		expect(fakeCline.start).not.toHaveBeenCalled();
+	});
+
 	it("derives catalog current settings and defaults from VS Code state files", async () => {
 		const dataDir = mkdtempSync(join(tmpdir(), "cline-remote-data-"));
 		writeFileSync(

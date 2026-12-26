@@ -68,6 +68,7 @@ export interface AppActions {
 	send(mode: SendMode, prompt: string, config: SendConfig): Promise<void>;
 	abort(): Promise<void>;
 	stopSession(): Promise<void>;
+	takeOverSession(): Promise<void>;
 	deleteSession(sessionId: string): Promise<void>;
 	respondApproval(approvalId: string, approved: boolean, reason?: string): Promise<void>;
 	loadCatalog(machineId: string, force?: boolean): Promise<void>;
@@ -722,6 +723,20 @@ export const useAppStore = create<AppState>()((set, get) => ({
 					sessionId: state.activeSessionId,
 				});
 				set({ chat: { ...get().chat, streaming: false } });
+			} catch (error) {
+				set({ chat: { ...get().chat, lastError: toMessage(error) } });
+			}
+		},
+
+		takeOverSession: async () => {
+			const state = get();
+			const machineId = state.selectedMachineId;
+			const sessionId = state.activeSessionId;
+			if (machineId === undefined || sessionId === undefined) return;
+			try {
+				await getSocket().command<{ ok: true }>(machineId, "sessions.takeOver", { sessionId });
+				addToast("info", "Session taken over by the Cline hub — new turns stream live.");
+				void loadSessions(machineId);
 			} catch (error) {
 				set({ chat: { ...get().chat, lastError: toMessage(error) } });
 			}

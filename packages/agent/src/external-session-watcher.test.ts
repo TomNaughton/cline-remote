@@ -1,5 +1,8 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { ChatMessage, SessionSummary } from "@cline-remote/protocol";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ExternalSessionWatcher } from "./external-session-watcher.js";
 import { createAgentLogger } from "./logger.js";
 import type { NormalizedSessionEvent } from "./runtime.js";
@@ -164,5 +167,49 @@ describe("ExternalSessionWatcher", () => {
 		state.sessions = [session({ updatedAt: 2 })];
 		await watcher.pollOnce();
 		expect(events).toHaveLength(100);
+	});
+
+	it("rescans promptly when the watched sessions directory changes", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "cline-remote-watch-"));
+		const sessionDir = join(dir, "s1");
+		mkdirSync(sessionDir, { recursive: true });
+		const filePath = join(sessionDir, "s1.messages.json");
+		writeFileSync(filePath, "{}");
+		const state: HarnessState = {
+			sessions: [session()],
+			messages: { s1: [msg("u1", "prompt", "user")] },
+			hubManaged: new Set<string>(),
+		};
+		const events: NormalizedSessionEvent[] = [];
+		const watcher = new ExternalSessionWatcher({
+			listSessions: async () => state.sessions,
+			readMessages: async (sessionId) => state.messages[sessionId] ?? [],
+			emit: (event) => events.push(event),
+			isHubManaged: (sessionId) => state.hubManaged.has(sessionId),
+			logger,
+			watchDir: dir,
+			watchDebounceMs: 20,
+			pollIntervalMs: 60_000,
+		});
+		try {
+			watcher.start();
+			await watcher.pollOnce();
+			expect(events).toEqual([
+				{ sessionId: "s1", event: { type: "session.status", status: "running" } },
+			]);
+
+			state.messages.s1 = [...(state.messages.s1 ?? []), msg("a1", "fresh")];
+			state.sessions = [session({ updatedAt: 2 })];
+			writeFileSync(filePath, JSON.stringify({ changed: true }));
+
+			await vi.waitFor(() => expect(events).toHaveLength(2), { timeout: 3_000, interval: 25 });
+			expect(events[1]).toEqual({
+				sessionId: "s1",
+				event: { type: "message.upsert", message: msg("a1", "fresh") },
+			});
+		} finally {
+			watcher.stop();
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 });
