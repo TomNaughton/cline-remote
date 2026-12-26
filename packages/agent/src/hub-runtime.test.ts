@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { CoreSessionEvent, ToolApprovalRequest, ToolApprovalResult } from "@cline/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -37,9 +40,11 @@ const coreMock = vi.hoisted(() => {
 		options: unknown;
 		getLastUsedProviderSettings: ReturnType<typeof vi.fn>;
 		getProviderConfig: ReturnType<typeof vi.fn>;
+		getProviderSettings: ReturnType<typeof vi.fn>;
 	}> = [];
 	let lastUsedProviderSettings: { provider: string; model?: string } | undefined;
 	let providerConfig: unknown;
+	const providerSettingsById: Record<string, unknown> = {};
 	return {
 		clineCoreCreate,
 		ensureDetachedHubServer,
@@ -61,6 +66,13 @@ const coreMock = vi.hoisted(() => {
 		setProviderConfig: (value: unknown) => {
 			providerConfig = value;
 		},
+		getProviderSettings: (providerId: string) => providerSettingsById[providerId],
+		setProviderSettings: (providerId: string, value: unknown) => {
+			providerSettingsById[providerId] = value;
+		},
+		clearProviderSettings: () => {
+			for (const key of Object.keys(providerSettingsById)) delete providerSettingsById[key];
+		},
 	};
 });
 
@@ -79,6 +91,7 @@ vi.mock("@cline/core", () => {
 		options: unknown;
 		getLastUsedProviderSettings = vi.fn(() => coreMock.getLastUsedProviderSettings());
 		getProviderConfig = vi.fn(() => coreMock.getProviderConfig());
+		getProviderSettings = vi.fn((providerId: string) => coreMock.getProviderSettings(providerId));
 		constructor(options?: unknown) {
 			this.options = options;
 			coreMock.providerSettings.push(this);
@@ -122,6 +135,7 @@ function createFakeCline() {
 		}),
 		start: vi.fn(async (_input: unknown) => ({ sessionId: "sess-1" })),
 		send: vi.fn(async (_input: unknown) => undefined),
+		updateSessionConnection: vi.fn(async (_sessionId: string, _updates: unknown) => undefined),
 		abort: vi.fn(async (_sessionId: string) => undefined),
 		stop: vi.fn(async (_sessionId: string) => undefined),
 		delete: vi.fn(async (_sessionId: string) => true),
@@ -160,6 +174,9 @@ async function createRuntimeHarness(
 		displayName: "test-display",
 		logger: silentLogger,
 		launcher: makeLauncher(true),
+		// Isolate host state: no external-session polling, and a data dir without Cline files.
+		watchExternalSessions: false,
+		dataDir: "/tmp/cline-remote-test-no-data",
 		...options,
 	});
 	return { runtime, fakeCline };
@@ -196,6 +213,7 @@ describe("ClineHubRuntime", () => {
 		coreMock.providerSettings.length = 0;
 		coreMock.setLastUsedProviderSettings(undefined);
 		coreMock.setProviderConfig(undefined);
+		coreMock.clearProviderSettings();
 		coreMock.resolveProductionHubOwnerContext.mockReturnValue({
 			ownerId: "hub-production",
 			discoveryPath: "/tmp/prod-discovery.json",
@@ -468,12 +486,14 @@ describe("ClineHubRuntime", () => {
 			status: "idle",
 			provider: "anthropic",
 			model: "claude-sonnet-4-5",
+			source: "vscode",
 			workspaceRoot: "/repo",
 			startedAt: "2026-01-01T00:00:00.000Z",
 			updatedAt: "2026-01-01T01:00:00.000Z",
 			prompt: "Ignored because metadata has a title",
 			metadata: {
 				title: "Fix the tests",
+				reasonLevel: "xhigh",
 				usage: { inputTokens: 10, outputTokens: 5, totalCost: 0.01 },
 			},
 		};
@@ -490,6 +510,8 @@ describe("ClineHubRuntime", () => {
 				status: "idle",
 				providerId: "anthropic",
 				modelId: "claude-sonnet-4-5",
+				source: "vscode",
+				reasonLevel: "xhigh",
 				workspaceRoot: "/repo",
 				createdAt: Date.parse("2026-01-01T00:00:00.000Z"),
 				updatedAt: Date.parse("2026-01-01T01:00:00.000Z"),
@@ -538,6 +560,190 @@ describe("ClineHubRuntime", () => {
 		await runtime.updateSessionMetadata("sess-2", { tag: "x" });
 		expect(fakeCline.update).toHaveBeenLastCalledWith("sess-2", { metadata: { tag: "x" } });
 	});
+
+	it("applies provider/model/reasoning overrides to a hosted session before sending", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness();
+		fakeCline.get.mockResolvedValue({ metadata: { title: "Kept" } });
+		await runtime.sendMessage({
+			sessionId: "sess-1",
+			prompt: "switch model",
+			mode: "act",
+			providerId: "openrouter",
+			modelId: "deepseek/deepseek-v4.1-flash-1214",
+			reasonLevel: "xhigh",
+		});
+		expect(fakeCline.updateSessionConnection).toHaveBeenCalledWith("sess-1", {
+			providerId: "openrouter",
+			modelId: "deepseek/deepseek-v4.1-flash-1214",
+			thinking: true,
+			reasoningEffort: "xhigh",
+		});
+		expect(fakeCline.send).toHaveBeenCalledTimes(1);
+		expect(fakeCline.send).toHaveBeenCalledWith({
+			sessionId: "sess-1",
+			prompt: "switch model",
+			mode: "act",
+		});
+		expect(fakeCline.update).toHaveBeenCalledWith("sess-1", {
+			metadata: { title: "Kept", reasonLevel: "xhigh" },
+		});
+
+		await runtime.sendMessage({
+			sessionId: "sess-1",
+			prompt: "off",
+			mode: "act",
+			reasonLevel: "none",
+		});
+		expect(fakeCline.updateSessionConnection).toHaveBeenLastCalledWith("sess-1", {
+			thinking: false,
+			reasoningEffort: null,
+		});
+	});
+
+	it("adopts a session the hub does not host and retries the send", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness();
+		const notHosted = Object.assign(new Error("Unknown session: vscode-1"), {
+			code: "session_not_found",
+		});
+		fakeCline.send.mockRejectedValueOnce(notHosted);
+		fakeCline.get.mockResolvedValueOnce({
+			sessionId: "vscode-1",
+			source: "vscode",
+			provider: "openrouter",
+			model: "deepseek/deepseek-v4.1-flash-1214",
+			cwd: "C:\\repo",
+			workspaceRoot: "C:\\repo",
+			metadata: { title: "VS Code task" },
+		});
+		fakeCline.readMessages.mockResolvedValueOnce(plainTextHistory);
+		fakeCline.start.mockResolvedValueOnce({ sessionId: "vscode-1" });
+
+		await runtime.sendMessage({ sessionId: "vscode-1", prompt: "keep going", mode: "act" });
+
+		expect(fakeCline.start).toHaveBeenCalledWith(
+			expect.objectContaining({
+				source: "vscode",
+				interactive: true,
+				initialMessages: plainTextHistory,
+				toolPolicies: { "*": { autoApprove: false } },
+				config: expect.objectContaining({
+					sessionId: "vscode-1",
+					providerId: "openrouter",
+					modelId: "deepseek/deepseek-v4.1-flash-1214",
+					mode: "act",
+					cwd: "C:\\repo",
+					workspaceRoot: "C:\\repo",
+					enableTools: true,
+					enableSpawnAgent: true,
+					enableAgentTeams: false,
+					teamName: "cline-remote",
+					checkpoint: { enabled: true },
+				}),
+			}),
+		);
+		expect(fakeCline.send).toHaveBeenCalledTimes(2);
+		expect(fakeCline.send).toHaveBeenLastCalledWith({
+			sessionId: "vscode-1",
+			prompt: "keep going",
+			mode: "act",
+		});
+	});
+
+	it("prefers explicit overrides when adopting an unhosted session", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness();
+		const notHosted = Object.assign(new Error("Unknown session: vscode-2"), {
+			code: "session_not_found",
+		});
+		fakeCline.updateSessionConnection.mockRejectedValueOnce(notHosted);
+		fakeCline.send.mockRejectedValueOnce(notHosted);
+		fakeCline.get.mockResolvedValueOnce({
+			sessionId: "vscode-2",
+			source: "vscode",
+			provider: "anthropic",
+			model: "claude-sonnet-4-5",
+			metadata: {},
+		});
+		fakeCline.readMessages.mockResolvedValueOnce(plainTextHistory);
+		fakeCline.start.mockResolvedValueOnce({ sessionId: "vscode-2" });
+
+		await runtime.sendMessage({
+			sessionId: "vscode-2",
+			prompt: "go",
+			mode: "plan",
+			providerId: "openai",
+			modelId: "gpt-5",
+			reasonLevel: "max",
+		});
+
+		expect(fakeCline.start).toHaveBeenCalledWith(
+			expect.objectContaining({
+				config: expect.objectContaining({
+					sessionId: "vscode-2",
+					providerId: "openai",
+					modelId: "gpt-5",
+					mode: "plan",
+					thinking: true,
+					reasoningEffort: "max",
+					workspaceRoot: "/repo",
+				}),
+			}),
+		);
+		expect(fakeCline.send).toHaveBeenCalledTimes(2);
+	});
+
+	it("tolerates abort/stop for sessions the hub does not host", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness();
+		const notHosted = Object.assign(new Error("Unknown session: vscode-3"), {
+			code: "session_not_found",
+		});
+		fakeCline.abort.mockRejectedValueOnce(notHosted);
+		await expect(runtime.abort("vscode-3")).resolves.toBeUndefined();
+		fakeCline.stop.mockRejectedValueOnce(notHosted);
+		await expect(runtime.stopSession("vscode-3")).resolves.toBeUndefined();
+	});
+
+	it("derives catalog current settings and defaults from VS Code state files", async () => {
+		const dataDir = mkdtempSync(join(tmpdir(), "cline-remote-data-"));
+		writeFileSync(
+			join(dataDir, "globalState.json"),
+			JSON.stringify({
+				actModeApiProvider: "openrouter",
+				actModeOpenRouterModelId: "deepseek/deepseek-v4.1-flash-1214",
+				actModeReasoningEffort: "xhigh",
+			}),
+		);
+		try {
+			const { runtime } = await createRuntimeHarness({ dataDir });
+			coreMock.listLocalProviders.mockResolvedValue({
+				providers: [{ id: "openrouter", name: "OpenRouter", configured: true, modelList: [] }],
+				settingsPath: join(dataDir, "providers.json"),
+			});
+			coreMock.setProviderSettings("openrouter", {
+				provider: "openrouter",
+				model: "deepseek/deepseek-v4.1-flash-1214",
+				reasoning: { enabled: true, effort: "xhigh" },
+			});
+
+			const catalog = await runtime.providerCatalog();
+			expect(catalog.providers).toEqual([
+				{
+					id: "openrouter",
+					name: "OpenRouter",
+					configured: true,
+					models: [],
+					currentModelId: "deepseek/deepseek-v4.1-flash-1214",
+					currentReasoning: { enabled: true, effort: "xhigh" },
+				},
+			]);
+			expect(catalog.defaults).toEqual({
+				providerId: "openrouter",
+				modelId: "deepseek/deepseek-v4.1-flash-1214",
+				reasonLevel: "xhigh",
+			});
+		} finally {
+			rmSync(dataDir, { recursive: true, force: true });
+		}
+	});
 	it("maps the provider catalog, last-used defaults and provider models", async () => {
 		const { runtime } = await createRuntimeHarness();
 		coreMock.listLocalProviders.mockResolvedValue({
@@ -570,6 +776,7 @@ describe("ClineHubRuntime", () => {
 				{ id: "openai", name: "OpenAI", configured: false },
 			],
 			lastUsed: { providerId: "anthropic", modelId: "claude-sonnet-4-5" },
+			defaults: { providerId: "anthropic", modelId: "claude-sonnet-4-5" },
 		});
 		expect(coreMock.listLocalProviders).toHaveBeenCalledWith(coreMock.providerSettings[0]);
 

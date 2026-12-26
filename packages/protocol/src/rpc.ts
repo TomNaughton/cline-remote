@@ -3,6 +3,7 @@ import { ChatMessageSchema } from "./chat.js";
 import {
 	ApprovalRequestViewSchema,
 	HubStatusSchema,
+	ProviderCatalogDefaultsSchema,
 	ProviderCatalogItemSchema,
 	ProviderModelViewSchema,
 	SendParamsSchema,
@@ -92,6 +93,7 @@ export const AGENT_RPC = {
 			lastUsed: z
 				.object({ providerId: z.string().optional(), modelId: z.string().optional() })
 				.optional(),
+			defaults: ProviderCatalogDefaultsSchema.optional(),
 		}),
 		mode: "request",
 		timeoutMs: 30_000,

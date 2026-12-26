@@ -2,6 +2,7 @@ import type { ToolApprovalRequest, ToolApprovalResult } from "@cline/core";
 import type {
 	ChatEvent,
 	ChatMessage,
+	ProviderCatalogDefaults,
 	ProviderCatalogItem,
 	ProviderModelView,
 	SendParams,
@@ -19,6 +20,7 @@ export interface FakeRuntimeOptions {
 	providers?: ProviderCatalogItem[];
 	models?: Record<string, ProviderModelView[]>;
 	lastUsed?: { providerId?: string; modelId?: string };
+	defaults?: ProviderCatalogDefaults;
 }
 
 /**
@@ -33,6 +35,7 @@ export class FakeRuntime implements AgentRuntime {
 	providers: ProviderCatalogItem[];
 	models: Record<string, ProviderModelView[]>;
 	lastUsed?: { providerId?: string; modelId?: string };
+	defaults?: ProviderCatalogDefaults;
 	readonly calls: FakeRuntimeCall[] = [];
 	readonly metadata: Record<string, Record<string, unknown>> = {};
 	notifications: string[] = [];
@@ -59,6 +62,7 @@ export class FakeRuntime implements AgentRuntime {
 		this.providers = [...(options.providers ?? [])];
 		this.models = { ...(options.models ?? {}) };
 		this.lastUsed = options.lastUsed;
+		this.defaults = options.defaults;
 	}
 
 	private record(method: string, ...args: unknown[]): void {
@@ -173,9 +177,14 @@ export class FakeRuntime implements AgentRuntime {
 	async providerCatalog(): Promise<{
 		providers: ProviderCatalogItem[];
 		lastUsed?: { providerId?: string; modelId?: string };
+		defaults?: ProviderCatalogDefaults;
 	}> {
 		this.record("providerCatalog");
-		return { providers: this.providers, lastUsed: this.lastUsed };
+		return {
+			providers: this.providers,
+			...(this.lastUsed !== undefined ? { lastUsed: this.lastUsed } : {}),
+			...(this.defaults !== undefined ? { defaults: this.defaults } : {}),
+		};
 	}
 
 	async providerModels(providerId: string): Promise<ProviderModelView[]> {

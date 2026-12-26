@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
+	ClineCoreStartInput,
 	ProviderListItem,
 	ProviderModel,
 	ToolApprovalRequest,
@@ -26,8 +27,11 @@ import {
 import {
 	type ChatMessage,
 	ProtocolError,
+	type ProviderCatalogDefaults,
 	type ProviderCatalogItem,
 	type ProviderModelView,
+	type ProviderReasoningSettings,
+	type ReasonLevel,
 	type SendParams,
 	type SessionSummary,
 	type StartSessionParams,
@@ -35,9 +39,22 @@ import {
 } from "@cline-remote/protocol";
 import { AGENT_EXIT } from "./connection.js";
 import { normalizeCoreSessionEvent } from "./event-normalizer.js";
+import { ExternalSessionWatcher } from "./external-session-watcher.js";
 import type { AgentLogger } from "./logger.js";
+import {
+	buildProviderDefaults,
+	defaultClineDataDir,
+	normalizeReasonEffort,
+	type ProviderSettingsSlice,
+	readGlobalState,
+} from "./provider-defaults.js";
 import type { AgentRuntime, AgentRuntimeInfo, NormalizedSessionEvent } from "./runtime.js";
-import { buildSessionStartInput } from "./session-input.js";
+import {
+	buildSessionStartInput,
+	MISSION_LOG_INTERVAL_MS,
+	MISSION_LOG_INTERVAL_STEPS,
+	reasoningConfigFor,
+} from "./session-input.js";
 import { mapHistoryToChatMessages } from "./transcript.js";
 
 /** Raised when no local Cline Hub can be discovered or spawned (CLI exit code 5). */
@@ -62,6 +79,10 @@ export interface ClineHubRuntimeOptions {
 	logger: AgentLogger;
 	/** Overrides how a local hub daemon is spawned (tests). Defaults to the shipped entrypoint. */
 	launcher?: LocalHubDaemonLauncher;
+	/** Poll sessions run by other clients (VS Code extension). Defaults to `true`. */
+	watchExternalSessions?: boolean;
+	/** Poll cadence for {@link watchExternalSessions} (ms). Defaults to 1500. */
+	externalSessionPollMs?: number;
 }
 
 /**
@@ -124,6 +145,8 @@ interface SessionRecordLike {
 	status?: string;
 	provider?: string;
 	model?: string;
+	source?: string;
+	cwd?: string;
 	workspaceRoot?: string;
 	startedAt?: string;
 	updatedAt?: string;
@@ -174,6 +197,9 @@ export function mapSessionRecordToSummary(record: SessionRecordLike): SessionSum
 		summary.providerId = record.provider;
 	}
 	if (typeof record.model === "string" && record.model.length > 0) summary.modelId = record.model;
+	if (typeof record.source === "string" && record.source.length > 0) summary.source = record.source;
+	const reasonLevel = normalizeReasonEffort(metadata?.reasonLevel);
+	if (reasonLevel !== undefined) summary.reasonLevel = reasonLevel;
 	if (typeof record.workspaceRoot === "string" && record.workspaceRoot.length > 0) {
 		summary.workspaceRoot = record.workspaceRoot;
 	}
@@ -186,6 +212,73 @@ export function mapSessionRecordToSummary(record: SessionRecordLike): SessionSum
 	const usage = mapUsageMetadata(metadata?.usage);
 	if (usage !== undefined) summary.usage = usage;
 	return summary;
+}
+
+/** True when a hub error means "the hub does not host a live session with this id". */
+function isHubSessionNotFound(error: unknown): boolean {
+	if (typeof error !== "object" || error === null) return false;
+	const candidate = error as { code?: unknown; message?: unknown; name?: unknown };
+	if (candidate.code === "session_not_found") return true;
+	if (candidate.name === "SessionNotFoundError") return true;
+	const message = typeof candidate.message === "string" ? candidate.message : "";
+	return (
+		/unknown session/i.test(message) ||
+		/session not found/i.test(message) ||
+		/session_not_found/i.test(message)
+	);
+}
+
+interface ConnectionOverrides {
+	providerId?: string;
+	modelId?: string;
+	reasonLevel?: ReasonLevel;
+}
+
+function connectionOverridesOf(params: SendParams): ConnectionOverrides | undefined {
+	const overrides: ConnectionOverrides = {};
+	if (params.providerId !== undefined) overrides.providerId = params.providerId;
+	if (params.modelId !== undefined) overrides.modelId = params.modelId;
+	if (params.reasonLevel !== undefined) overrides.reasonLevel = params.reasonLevel;
+	return Object.keys(overrides).length > 0 ? overrides : undefined;
+}
+
+type SendInput = {
+	sessionId: string;
+	prompt: string;
+	mode: "act" | "plan";
+	userImages?: string[];
+};
+
+/** Builds the `cline.send` input, omitting an empty/absent `userImages` field. */
+function sendInputOf(params: SendParams): SendInput {
+	const input: SendInput = {
+		sessionId: params.sessionId,
+		prompt: params.prompt,
+		mode: params.mode,
+	};
+	if (params.userImages !== undefined && params.userImages.length > 0) {
+		input.userImages = params.userImages;
+	}
+	return input;
+}
+
+/** Maps provider `reasoning` settings onto the protocol's compact view. */
+function mapProviderReasoningSettings(raw: unknown): ProviderReasoningSettings | undefined {
+	if (!isRecord(raw)) return undefined;
+	const view: ProviderReasoningSettings = {};
+	if (typeof raw.enabled === "boolean") view.enabled = raw.enabled;
+	if (typeof raw.effort === "string" && raw.effort.trim().length > 0)
+		view.effort = raw.effort.trim();
+	return Object.keys(view).length > 0 ? view : undefined;
+}
+
+/** Extracts the default-relevant slice (`model` / `reasoning`) from a provider's settings. */
+function providerSettingsSlice(raw: unknown): ProviderSettingsSlice | undefined {
+	if (!isRecord(raw)) return undefined;
+	const slice: ProviderSettingsSlice = {};
+	if (typeof raw.model === "string" && raw.model.trim().length > 0) slice.model = raw.model;
+	if (isRecord(raw.reasoning)) slice.reasoning = raw.reasoning;
+	return Object.keys(slice).length > 0 ? slice : undefined;
 }
 
 export function mapProviderModel(model: ProviderModel): ProviderModelView {
@@ -356,6 +449,9 @@ export class ClineHubRuntime implements AgentRuntime {
 		| ((request: ToolApprovalRequest) => Promise<ToolApprovalResult>)
 		| undefined;
 	private disposed = false;
+	/** Sessions the hub hosts (live events stream from Hub); everything else is mirrored. */
+	private readonly hubManagedSessions = new Set<string>();
+	private watcher: ExternalSessionWatcher | undefined;
 
 	private constructor(opts: ClineHubRuntimeOptions, endpoint: HubEndpoint) {
 		this.opts = opts;
@@ -401,7 +497,16 @@ export class ClineHubRuntime implements AgentRuntime {
 		this.cline = cline;
 		this.unsubscribeCline = cline.subscribe((event) => {
 			const normalized = normalizeCoreSessionEvent(event);
-			if (normalized) this.emit(normalized);
+			if (!normalized) return;
+			// Hub-hosted sessions stream their own events; the mirror watcher skips them. `ended`
+			// means the hub released the runtime (stop/shutdown) — a session resumed by an external
+			// client afterwards is mirrored again.
+			if (normalized.event.type === "session.ended") {
+				this.hubManagedSessions.delete(normalized.sessionId);
+			} else {
+				this.hubManagedSessions.add(normalized.sessionId);
+			}
+			this.emit(normalized);
 		});
 
 		const uiClient = new HubUIClient({
@@ -434,6 +539,19 @@ export class ClineHubRuntime implements AgentRuntime {
 		this.providerSettings = new ProviderSettingsManager(
 			this.opts.dataDir !== undefined ? { dataDir: this.opts.dataDir } : undefined,
 		);
+		if (this.opts.watchExternalSessions !== false) {
+			this.watcher = new ExternalSessionWatcher({
+				listSessions: (limit) => this.listSessions(limit),
+				readMessages: (sessionId) => this.readMessages(sessionId),
+				emit: (event) => this.emit(event),
+				isHubManaged: (sessionId) => this.hubManagedSessions.has(sessionId),
+				logger: this.logger,
+				...(this.opts.externalSessionPollMs !== undefined
+					? { pollIntervalMs: this.opts.externalSessionPollMs }
+					: {}),
+			});
+			this.watcher.start();
+		}
 		this.info = {
 			hubUrl: url,
 			coreVersion: CORE_BUILD_VERSION,
@@ -477,6 +595,9 @@ export class ClineHubRuntime implements AgentRuntime {
 
 	/** Closes the current hub clients and re-runs {@link initialize} against the current endpoint. */
 	private async reattach(): Promise<void> {
+		this.watcher?.stop();
+		this.watcher = undefined;
+		this.hubManagedSessions.clear();
 		this.unsubscribeCline?.();
 		this.unsubscribeCline = undefined;
 		this.unsubscribeUi?.();
@@ -508,6 +629,9 @@ export class ClineHubRuntime implements AgentRuntime {
 	async dispose(): Promise<void> {
 		if (this.disposed) return;
 		this.disposed = true;
+		this.watcher?.stop();
+		this.watcher = undefined;
+		this.hubManagedSessions.clear();
 		this.unsubscribeCline?.();
 		this.unsubscribeCline = undefined;
 		this.unsubscribeUi?.();
@@ -597,6 +721,7 @@ export class ClineHubRuntime implements AgentRuntime {
 			ctx.notify(`Failed to start session: ${messageOf(error)}`);
 			throw error;
 		}
+		this.hubManagedSessions.add(sessionId);
 		// The initial turn runs in the background; its events stream through `subscribe`.
 		void this.sendTurn(cline, {
 			sessionId,
@@ -609,7 +734,45 @@ export class ClineHubRuntime implements AgentRuntime {
 	}
 
 	async sendMessage(params: SendParams): Promise<void> {
-		await this.sendTurn(this.requireCline(), params);
+		const cline = this.requireCline();
+		const overrides = connectionOverridesOf(params);
+		if (overrides !== undefined) {
+			await this.applyConnectionOverrides(cline, params.sessionId, overrides);
+		}
+		try {
+			await cline.send(sendInputOf(params));
+		} catch (error) {
+			if (!isHubSessionNotFound(error)) {
+				this.emitTurnError(params.sessionId, error, "turn failed");
+				throw error;
+			}
+			// The hub does not host this session (e.g. it is owned by the VS Code extension's
+			// in-process controller). Adopt it into the hub host — seeded from its persisted
+			// transcript — and retry the send so the web can drive it.
+			try {
+				await this.adoptSession(cline, params);
+			} catch (adoptError) {
+				this.emitTurnError(params.sessionId, adoptError, "failed to adopt session");
+				throw adoptError;
+			}
+			try {
+				await cline.send(sendInputOf(params));
+			} catch (retryError) {
+				this.emitTurnError(params.sessionId, retryError, "turn failed after adopting session");
+				throw retryError;
+			}
+		}
+		this.hubManagedSessions.add(params.sessionId);
+		if (params.reasonLevel !== undefined) {
+			await this.updateSessionMetadata(params.sessionId, { reasonLevel: params.reasonLevel }).catch(
+				(error) => {
+					this.logger.debug("failed to persist reasonLevel on session metadata", {
+						sessionId: params.sessionId,
+						err: messageOf(error),
+					});
+				},
+			);
+		}
 	}
 
 	private async sendTurn(cline: ClineCore, params: SendParams): Promise<void> {
@@ -630,12 +793,156 @@ export class ClineHubRuntime implements AgentRuntime {
 		}
 	}
 
+	private emitTurnError(sessionId: string, error: unknown, context: string): void {
+		const message = messageOf(error);
+		this.logger.warn(context, { sessionId, err: message });
+		this.emit({ sessionId, event: { type: "turn.error", message } });
+	}
+
+	/** Applies provider/model/reasoning overrides to a hub-hosted session (no-op when unhosted). */
+	private async applyConnectionOverrides(
+		cline: ClineCore,
+		sessionId: string,
+		overrides: ConnectionOverrides,
+	): Promise<void> {
+		const update: {
+			providerId?: string;
+			modelId?: string;
+			thinking?: boolean;
+			reasoningEffort?: "low" | "medium" | "high" | "xhigh" | "max" | null;
+		} = {};
+		if (overrides.providerId !== undefined) update.providerId = overrides.providerId;
+		if (overrides.modelId !== undefined) update.modelId = overrides.modelId;
+		if (overrides.reasonLevel === "none") {
+			update.thinking = false;
+			update.reasoningEffort = null;
+		} else if (overrides.reasonLevel !== undefined) {
+			update.thinking = true;
+			update.reasoningEffort = overrides.reasonLevel;
+		}
+		try {
+			await cline.updateSessionConnection(sessionId, update);
+		} catch (error) {
+			if (isHubSessionNotFound(error)) {
+				// Not hosted yet: the adoption path below applies the same values to the start config.
+				this.logger.debug("session not hosted; connection overrides deferred to adoption", {
+					sessionId,
+				});
+				return;
+			}
+			throw error;
+		}
+	}
+
+	/**
+	 * Resumes a persisted session (created by another client, e.g. the VS Code extension) into the
+	 * hub's session host under the same session id, seeded with its transcript, so subsequent
+	 * `send`/`abort`/`stop`/connection updates and approval routing work exactly like for
+	 * hub-created sessions.
+	 */
+	private async adoptSession(cline: ClineCore, params: SendParams): Promise<void> {
+		const sessionId = params.sessionId;
+		const record = (await cline.get(sessionId).catch(() => undefined)) as
+			| SessionRecordLike
+			| undefined;
+		if (record === undefined) {
+			throw new ProtocolError("rpc_failed", `Session ${sessionId} was not found.`);
+		}
+		const messages = await cline.readMessages(sessionId);
+		if (!Array.isArray(messages) || messages.length === 0) {
+			throw new ProtocolError(
+				"rpc_failed",
+				`Session ${sessionId} has no persisted transcript to resume in the hub.`,
+			);
+		}
+		const providerId =
+			params.providerId ??
+			(typeof record.provider === "string" && record.provider.length > 0
+				? record.provider
+				: undefined);
+		const modelId =
+			params.modelId ??
+			(typeof record.model === "string" && record.model.length > 0 ? record.model : undefined);
+		if (providerId === undefined || modelId === undefined) {
+			throw new ProtocolError(
+				"rpc_failed",
+				`Session ${sessionId} has no recorded provider/model to resume with.`,
+			);
+		}
+		const existingMetadata = isRecord(record.metadata) ? record.metadata : {};
+		const workspaceRoot =
+			typeof record.workspaceRoot === "string" && record.workspaceRoot.length > 0
+				? record.workspaceRoot
+				: this.workspaceRoot;
+		const cwd =
+			typeof record.cwd === "string" && record.cwd.length > 0 ? record.cwd : workspaceRoot;
+		const source =
+			typeof record.source === "string" && record.source.length > 0 ? record.source : "web";
+		const reasonLevel = params.reasonLevel ?? normalizeReasonEffort(existingMetadata.reasonLevel);
+		const config: ClineCoreStartInput["config"] = {
+			sessionId,
+			workspaceRoot,
+			cwd,
+			providerId,
+			modelId,
+			mode: params.mode,
+			systemPrompt:
+				typeof existingMetadata.systemPrompt === "string" ? existingMetadata.systemPrompt : "",
+			...reasoningConfigFor(reasonLevel),
+			enableTools: true,
+			enableSpawnAgent: true,
+			enableAgentTeams: false,
+			teamName: "cline-remote",
+			missionLogIntervalSteps: MISSION_LOG_INTERVAL_STEPS,
+			missionLogIntervalMs: MISSION_LOG_INTERVAL_MS,
+			checkpoint: { enabled: true },
+		};
+		this.logger.info("adopting session into the Cline hub", {
+			sessionId,
+			providerId,
+			modelId,
+			source,
+			messages: messages.length,
+		});
+		const result = await cline.start({
+			source,
+			interactive: true,
+			initialMessages: messages,
+			config,
+			toolPolicies: { "*": { autoApprove: false } },
+			sessionMetadata: {
+				...existingMetadata,
+				source,
+				mode: params.mode,
+				autoApproveTools: false,
+				...(reasonLevel !== undefined ? { reasonLevel } : {}),
+			},
+		});
+		this.hubManagedSessions.add(result?.sessionId ?? sessionId);
+	}
+
 	async abort(sessionId: string): Promise<void> {
-		await this.requireCline().abort(sessionId);
+		try {
+			await this.requireCline().abort(sessionId);
+		} catch (error) {
+			if (isHubSessionNotFound(error)) {
+				this.logger.debug("ignoring abort for unhosted session", { sessionId });
+				return;
+			}
+			throw error;
+		}
 	}
 
 	async stopSession(sessionId: string): Promise<void> {
-		await this.requireCline().stop(sessionId);
+		try {
+			await this.requireCline().stop(sessionId);
+		} catch (error) {
+			if (!isHubSessionNotFound(error)) throw error;
+			this.logger.debug("ignoring stop for unhosted session", { sessionId });
+		}
+		// The hub released the runtime: an external client may resume this session, so let the
+		// watcher mirror it again.
+		this.hubManagedSessions.delete(sessionId);
 	}
 
 	async deleteSession(sessionId: string): Promise<boolean> {
@@ -653,17 +960,31 @@ export class ClineHubRuntime implements AgentRuntime {
 	async providerCatalog(): Promise<{
 		providers: ProviderCatalogItem[];
 		lastUsed?: { providerId?: string; modelId?: string };
+		defaults?: ProviderCatalogDefaults;
 	}> {
 		const settings = this.requireProviderSettings();
 		const catalog = await listLocalProviders(settings);
-		const providers = catalog.providers.map((item) => mapProviderCatalogItem(item));
+		const settingsByProvider: Record<string, ProviderSettingsSlice | undefined> = {};
+		const providers = catalog.providers.map((item) => {
+			const view = mapProviderCatalogItem(item);
+			// Per-provider model/reasoning currently configured in providers.json (where the VS Code
+			// extension stores its selection).
+			const slice = providerSettingsSlice(settings.getProviderSettings(item.id));
+			if (slice !== undefined) settingsByProvider[item.id] = slice;
+			if (typeof slice?.model === "string") view.currentModelId = slice.model;
+			const reasoning = mapProviderReasoningSettings(slice?.reasoning);
+			if (reasoning !== undefined) view.currentReasoning = reasoning;
+			return view;
+		});
 		const result: {
 			providers: ProviderCatalogItem[];
 			lastUsed?: { providerId?: string; modelId?: string };
+			defaults?: ProviderCatalogDefaults;
 		} = { providers };
 		const last = settings.getLastUsedProviderSettings();
+		let lastUsed: { providerId?: string; modelId?: string } | undefined;
 		if (last !== undefined) {
-			const lastUsed: { providerId?: string; modelId?: string } = {};
+			lastUsed = {};
 			if (typeof last.provider === "string" && last.provider.length > 0) {
 				lastUsed.providerId = last.provider;
 			}
@@ -672,6 +993,15 @@ export class ClineHubRuntime implements AgentRuntime {
 			}
 			result.lastUsed = lastUsed;
 		}
+		const envDataDir = (process.env.CLINE_DATA_DIR ?? "").trim();
+		const dataDir =
+			this.opts.dataDir ?? (envDataDir.length > 0 ? envDataDir : defaultClineDataDir());
+		const defaults = buildProviderDefaults({
+			globalState: readGlobalState(dataDir),
+			providerSettings: settingsByProvider,
+			...(lastUsed !== undefined ? { lastUsed } : {}),
+		});
+		if (defaults !== undefined) result.defaults = defaults;
 		return result;
 	}
 

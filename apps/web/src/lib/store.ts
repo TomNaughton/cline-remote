@@ -3,6 +3,7 @@ import type {
 	ChatEvent,
 	ChatMessage,
 	MachineView,
+	ProviderCatalogDefaults,
 	ProviderCatalogItem,
 	ProviderModelView,
 	SendParams,
@@ -15,6 +16,9 @@ import { api, HttpError } from "../api/http";
 import { BrowserSocket, type SocketStatus } from "../api/socket";
 import { applyChatEvent, type ChatState, emptyChatState, hydrate } from "./chat-reducer";
 import { observeEpoch } from "./epoch";
+
+/** Debounce window for refreshing the session list when events arrive for an unlisted session. */
+const SESSION_REFRESH_DEBOUNCE_MS = 400;
 
 /** A pending tool-approval request as shown by the UI (across all machines). */
 export interface PendingApproval {
@@ -47,6 +51,8 @@ export interface ProviderCatalogState {
 	status: "idle" | "loading" | "loaded" | "error";
 	providers: ProviderCatalogItem[];
 	lastUsed?: { providerId?: string; modelId?: string };
+	/** Cline's current selection on the machine (VS Code act-mode state when present). */
+	defaults?: ProviderCatalogDefaults;
 	error?: string;
 }
 
@@ -95,6 +101,11 @@ let toastCounter = 0;
 let lastSeqBySession = new Map<string, number>();
 /** Relay epoch of the server this page is connected to (see `welcome.epoch`). */
 let relayEpoch: string | undefined;
+/** Session keys (`machine\0session`) whose list refresh has been requested already. */
+const pendingSessionRefreshes = new Set<string>();
+/** Machines whose session list needs a refresh (debounced). */
+const sessionsRefreshMachines = new Set<string>();
+let sessionsRefreshTimer: ReturnType<typeof setTimeout> | undefined;
 
 interface HydratingSession {
 	machineId: string;
@@ -153,6 +164,12 @@ function resetToAnon(): void {
 	lastSeqBySession = new Map();
 	relayEpoch = undefined;
 	hydrating = undefined;
+	pendingSessionRefreshes.clear();
+	sessionsRefreshMachines.clear();
+	if (sessionsRefreshTimer !== undefined) {
+		clearTimeout(sessionsRefreshTimer);
+		sessionsRefreshTimer = undefined;
+	}
 	useAppStore.setState({
 		auth: { status: "anon" },
 		machines: [],
@@ -238,6 +255,27 @@ function patchSessionFromEvent(
 	};
 }
 
+/**
+ * Events for a session that is not in the loaded list (e.g. a VS Code session that started while
+ * the page was open) trigger a debounced `sessions.list` refresh so the sidebar picks it up.
+ */
+function maybeRefreshSessionsFor(state: AppState, machineId: string, sessionId: string): void {
+	const sessions = state.sessionsByMachine[machineId];
+	if (sessions === undefined) return;
+	if (sessions.some((session) => session.sessionId === sessionId)) return;
+	const key = sessionKey(machineId, sessionId);
+	if (pendingSessionRefreshes.has(key)) return;
+	pendingSessionRefreshes.add(key);
+	sessionsRefreshMachines.add(machineId);
+	if (sessionsRefreshTimer !== undefined) return;
+	sessionsRefreshTimer = setTimeout(() => {
+		sessionsRefreshTimer = undefined;
+		const machines = [...sessionsRefreshMachines];
+		sessionsRefreshMachines.clear();
+		for (const id of machines) void loadSessions(id);
+	}, SESSION_REFRESH_DEBOUNCE_MS);
+}
+
 function handleFrame(frame: ServerToBrowserFrame): void {
 	switch (frame.t) {
 		case "welcome": {
@@ -284,6 +322,7 @@ function handleFrame(frame: ServerToBrowserFrame): void {
 				frame.event,
 			);
 			if (sessionsByMachine) useAppStore.setState({ sessionsByMachine });
+			maybeRefreshSessionsFor(latest, frame.machineId, frame.sessionId);
 			return;
 		}
 		case "approval.requested": {
@@ -391,6 +430,9 @@ async function loadSessions(machineId: string): Promise<void> {
 			"sessions.list",
 			{ limit: 50 },
 		);
+		for (const session of result.sessions) {
+			pendingSessionRefreshes.delete(sessionKey(machineId, session.sessionId));
+		}
 		useAppStore.setState((state) => ({
 			sessionsByMachine: { ...state.sessionsByMachine, [machineId]: result.sessions },
 		}));
@@ -412,6 +454,7 @@ async function loadCatalogFor(machineId: string, force: boolean): Promise<void> 
 		const result = await getSocket().command<{
 			providers: ProviderCatalogItem[];
 			lastUsed?: { providerId?: string; modelId?: string };
+			defaults?: ProviderCatalogDefaults;
 		}>(machineId, "providers.catalog", {});
 		useAppStore.setState((state) => ({
 			catalogByMachine: {
@@ -420,6 +463,7 @@ async function loadCatalogFor(machineId: string, force: boolean): Promise<void> 
 					status: "loaded",
 					providers: result.providers,
 					...(result.lastUsed !== undefined ? { lastUsed: result.lastUsed } : {}),
+					...(result.defaults !== undefined ? { defaults: result.defaults } : {}),
 				},
 			},
 		}));
@@ -614,7 +658,18 @@ export const useAppStore = create<AppState>()((set, get) => ({
 						lastError: undefined,
 					},
 				});
-				const params: SendParams = { sessionId, prompt: text, mode };
+				const params: SendParams = {
+					sessionId,
+					prompt: text,
+					mode,
+					...(config.providerId !== undefined && config.providerId.length > 0
+						? { providerId: config.providerId }
+						: {}),
+					...(config.modelId !== undefined && config.modelId.length > 0
+						? { modelId: config.modelId }
+						: {}),
+					...(config.reasonLevel !== undefined ? { reasonLevel: config.reasonLevel } : {}),
+				};
 				try {
 					await socket.command<{ accepted: true }>(machineId, "sessions.send", params);
 				} catch (error) {

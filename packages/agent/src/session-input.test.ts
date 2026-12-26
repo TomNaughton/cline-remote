@@ -88,7 +88,7 @@ describe("buildSessionStartInput", () => {
 		expect(none.config.thinking).toBe(false);
 		expect(none.config.reasoningEffort).toBeUndefined();
 
-		for (const level of ["low", "medium", "high"] as const) {
+		for (const level of ["low", "medium", "high", "xhigh", "max"] as const) {
 			const input = buildSessionStartInput(params({ reasonLevel: level }), {
 				workspaceRoot: "/repo",
 			});

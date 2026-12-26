@@ -179,6 +179,32 @@ describe("chat-reducer", () => {
 		expect(ended.streaming).toBe(false);
 	});
 
+	it("appends new messages from message.upsert and replaces matching ids in place", () => {
+		const hydrated = hydrate([
+			{ id: "u1", role: "user", text: "hi" },
+			{ id: "a1", role: "assistant", text: "part" },
+		]);
+		const appended = applyChatEvent(hydrated, {
+			type: "message.upsert",
+			message: { id: "a2", role: "assistant", text: "next" },
+		});
+		expect(appended.messages.map((message) => message.id)).toEqual(["u1", "a1", "a2"]);
+		expect(appended.streaming).toBe(false);
+
+		const replaced = applyChatEvent(appended, {
+			type: "message.upsert",
+			message: { id: "a1", role: "assistant", text: "part two", reasoning: "because" },
+		});
+		expect(replaced.messages.map((message) => message.id)).toEqual(["u1", "a1", "a2"]);
+		expect(replaced.messages[1]).toEqual({
+			id: "a1",
+			role: "assistant",
+			text: "part two",
+			reasoning: "because",
+		});
+		expect(replaced.streaming).toBe(false);
+	});
+
 	it("does not mutate the input state or its messages", () => {
 		const message: ChatMessage = {
 			id: "m1",

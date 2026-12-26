@@ -32,6 +32,24 @@ export const usagePartialFixture: Usage = { inputTokens: 10 };
 
 type ChatEventByType = { [T in ChatEvent["type"]]: Extract<ChatEvent, { type: T }> };
 
+export const toolEventFixture: ToolEventView = {
+	id: "te_1",
+	toolCallId: "call_1",
+	name: "read_file",
+	state: "output-available",
+	input: { path: "README.md" },
+	output: { content: "# Cline Remote" },
+};
+
+export const chatMessageFixture: ChatMessage = {
+	id: "msg_1",
+	role: "assistant",
+	text: "I updated the README.",
+	reasoning: "First inspect the file, then edit it.",
+	toolEvents: [toolEventFixture],
+	createdAt: 1_700_000_000_500,
+};
+
 export const chatEventFixtures: ChatEventByType = {
 	"assistant.delta": { type: "assistant.delta", text: "Hello from Cline" },
 	"reasoning.delta": {
@@ -69,24 +87,7 @@ export const chatEventFixtures: ChatEventByType = {
 	"turn.error": { type: "turn.error", message: "Provider rate limited", recoverable: true },
 	"session.status": { type: "session.status", status: "running" },
 	"session.ended": { type: "session.ended", reason: "deleted" },
-};
-
-export const toolEventFixture: ToolEventView = {
-	id: "te_1",
-	toolCallId: "call_1",
-	name: "read_file",
-	state: "output-available",
-	input: { path: "README.md" },
-	output: { content: "# Cline Remote" },
-};
-
-export const chatMessageFixture: ChatMessage = {
-	id: "msg_1",
-	role: "assistant",
-	text: "I updated the README.",
-	reasoning: "First inspect the file, then edit it.",
-	toolEvents: [toolEventFixture],
-	createdAt: 1_700_000_000_500,
+	"message.upsert": { type: "message.upsert", message: chatMessageFixture },
 };
 
 // -------------------------------------------------------------- domain
@@ -111,6 +112,8 @@ export const sessionSummaryFixture: SessionSummary = {
 	status: "running",
 	providerId: "anthropic",
 	modelId: "claude-sonnet-4-5",
+	source: "web",
+	reasonLevel: "high",
 	workspaceRoot: "/srv/repo",
 	createdAt: 1_700_000_000_000,
 	updatedAt: 1_700_000_001_000,
@@ -129,6 +132,8 @@ export const providerCatalogItemFixture: ProviderCatalogItem = {
 	name: "Anthropic",
 	models: [providerModelFixture],
 	configured: true,
+	currentModelId: "claude-sonnet-4-5",
+	currentReasoning: { enabled: true, effort: "xhigh" },
 };
 
 export const startSessionParamsFixture: StartSessionParams = {
@@ -148,6 +153,9 @@ export const sendParamsFixture: SendParams = {
 	prompt: "Now run the tests",
 	mode: "act",
 	userImages: ["data:image/png;base64,AAAA"],
+	providerId: "anthropic",
+	modelId: "claude-sonnet-4-5",
+	reasonLevel: "xhigh",
 };
 
 export const approvalRequestViewFixture: ApprovalRequestView = {
@@ -194,6 +202,7 @@ export const rpcFixtures: RpcFixtureMap = {
 		result: {
 			providers: [providerCatalogItemFixture],
 			lastUsed: { providerId: "anthropic", modelId: "claude-sonnet-4-5" },
+			defaults: { providerId: "anthropic", modelId: "claude-sonnet-4-5", reasonLevel: "xhigh" },
 		},
 	},
 	"providers.models": {

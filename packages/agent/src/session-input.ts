@@ -10,10 +10,15 @@ export interface SessionInputOptions {
 type StartConfig = ClineCoreStartInput["config"];
 
 const DEFAULT_TEAM_NAME = "cline-remote";
-const MISSION_LOG_INTERVAL_STEPS = 3;
-const MISSION_LOG_INTERVAL_MS = 120_000;
+export const MISSION_LOG_INTERVAL_STEPS = 3;
+export const MISSION_LOG_INTERVAL_MS = 120_000;
 
-function reasoningConfig(
+/**
+ * Maps a protocol `reasonLevel` onto Cline's `thinking` / `reasoningEffort` config fields:
+ * `"none"` disables reasoning, every other level enables it with that effort
+ * (`low|medium|high|xhigh|max` — all accepted by `ClineCoreStartInput.config.reasoningEffort`).
+ */
+export function reasoningConfigFor(
 	reasonLevel: StartSessionParams["reasonLevel"],
 ): Partial<Pick<StartConfig, "thinking" | "reasoningEffort">> {
 	if (reasonLevel === undefined) return {};
@@ -45,7 +50,7 @@ export function buildSessionStartInput(
 		modelId: params.modelId,
 		mode: params.mode,
 		systemPrompt,
-		...reasoningConfig(params.reasonLevel),
+		...reasoningConfigFor(params.reasonLevel),
 		enableTools: true,
 		enableSpawnAgent: true,
 		enableAgentTeams: false,

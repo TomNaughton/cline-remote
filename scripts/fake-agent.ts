@@ -72,6 +72,7 @@ function cannedSessions(now: number, workspace: string): SessionSummary[] {
 			status: "idle",
 			providerId: "anthropic",
 			modelId: "claude-sonnet-4-5",
+			source: "web",
 			workspaceRoot: workspace,
 			createdAt: now - 3_600_000,
 			updatedAt: now - 600_000,
@@ -82,6 +83,7 @@ function cannedSessions(now: number, workspace: string): SessionSummary[] {
 			status: "idle",
 			providerId: "anthropic",
 			modelId: "claude-sonnet-4-5",
+			source: "web",
 			workspaceRoot: workspace,
 			createdAt: now - 7_200_000,
 			updatedAt: now - 1_800_000,
@@ -322,9 +324,17 @@ export class FakeAgent {
 			case "providers.catalog":
 				this.sendRpcResult(method, id, {
 					providers: [
-						{ id: "anthropic", name: "Anthropic", models: FAKE_MODELS, configured: true },
+						{
+							id: "anthropic",
+							name: "Anthropic",
+							models: FAKE_MODELS,
+							configured: true,
+							currentModelId: "claude-sonnet-4-5",
+							currentReasoning: { enabled: true, effort: "high" },
+						},
 					],
 					lastUsed: { providerId: "anthropic", modelId: "claude-sonnet-4-5" },
+					defaults: { providerId: "anthropic", modelId: "claude-sonnet-4-5", reasonLevel: "high" },
 				});
 				return;
 			case "providers.models":

@@ -1,5 +1,9 @@
 import type { ProviderModelView, ReasonLevel } from "@cline-remote/protocol";
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+import {
+	resolveActiveSessionSelection,
+	resolveNewSessionSelection,
+} from "../lib/composer-selection";
 import { useAppStore } from "../lib/store";
 
 const REASON_LEVELS: Array<{ value: ReasonLevel; label: string }> = [
@@ -7,6 +11,8 @@ const REASON_LEVELS: Array<{ value: ReasonLevel; label: string }> = [
 	{ value: "low", label: "Reasoning: low" },
 	{ value: "medium", label: "Reasoning: medium" },
 	{ value: "high", label: "Reasoning: high" },
+	{ value: "xhigh", label: "Reasoning: xhigh" },
+	{ value: "max", label: "Reasoning: max" },
 ];
 
 const SELECT_CLASS =
@@ -19,6 +25,13 @@ export function Composer() {
 		state.machines.find((item) => item.id === state.selectedMachineId),
 	);
 	const activeSessionId = useAppStore((state) => state.activeSessionId);
+	const activeSession = useAppStore((state) =>
+		state.activeSessionId !== undefined && state.selectedMachineId !== undefined
+			? state.sessionsByMachine[state.selectedMachineId]?.find(
+					(session) => session.sessionId === state.activeSessionId,
+				)
+			: undefined,
+	);
 	const streaming = useAppStore((state) => state.chat.streaming);
 	const lastError = useAppStore((state) => state.chat.lastError);
 	const catalog = useAppStore((state) =>
@@ -43,6 +56,8 @@ export function Composer() {
 	const [reasonLevel, setReasonLevel] = useState<ReasonLevel>("none");
 	const [submitting, setSubmitting] = useState(false);
 	const textareaRef = useRef<HTMLTextAreaElement>(null);
+	/** Session whose provider/model/reasoning is currently reflected by the dropdowns. */
+	const syncedSessionRef = useRef<string | undefined>(undefined);
 
 	const machineOnline = machine?.online ?? false;
 	const catalogStatus = catalog?.status ?? "idle";
@@ -59,6 +74,7 @@ export function Composer() {
 		setProviderId("");
 		setModelId("");
 		setModels([]);
+		syncedSessionRef.current = undefined;
 	}, [selectedMachineId]);
 
 	// Load the provider catalog once the machine is online.
@@ -67,29 +83,43 @@ export function Composer() {
 		if (catalogStatus === "idle") void loadCatalog(selectedMachineId);
 	}, [selectedMachineId, machineOnline, catalogStatus, loadCatalog]);
 
-	// Apply catalog defaults (lastUsed → first configured provider/model).
+	// Reflect the active session's provider/model/reasoning (sessions run by other clients, e.g.
+	// the VS Code extension, never update the catalog's `lastUsed`), or seed a new session from
+	// Cline's own current selection (catalog `defaults` → `lastUsed` → first configured provider).
 	useEffect(() => {
 		if (catalogStatus !== "loaded" || !catalog) return;
 		const usable = catalog.providers.filter((provider) => provider.configured !== false);
 		if (usable.length === 0) return;
+
+		if (activeSession !== undefined) {
+			const sessionKey = `${activeSession.sessionId}:${activeSession.providerId ?? ""}:${activeSession.modelId ?? ""}:${activeSession.reasonLevel ?? ""}`;
+			if (syncedSessionRef.current === sessionKey) return;
+			syncedSessionRef.current = sessionKey;
+			const selection = resolveActiveSessionSelection(activeSession, usable, catalog);
+			const nextProviderId = selection.providerId ?? providerId;
+			if (nextProviderId.length === 0) return;
+			const provider = usable.find((item) => item.id === nextProviderId);
+			const embedded = provider?.models ?? [];
+			const nextModelId =
+				selection.modelId ?? provider?.currentModelId ?? embedded[0]?.id ?? modelId;
+			const nextReasonLevel = selection.reasonLevel ?? reasonLevel;
+			if (nextProviderId !== providerId) setProviderId(nextProviderId);
+			if (nextModelId !== modelId) setModelId(nextModelId);
+			if (nextReasonLevel !== reasonLevel) setReasonLevel(nextReasonLevel);
+			return;
+		}
+
+		// New session: keep an explicit valid provider choice; otherwise apply the defaults.
 		if (providerId.length > 0 && usable.some((provider) => provider.id === providerId)) return;
-		const preferredProviderId =
-			catalog.lastUsed?.providerId !== undefined &&
-			usable.some((provider) => provider.id === catalog.lastUsed?.providerId)
-				? catalog.lastUsed.providerId
-				: (usable[0]?.id ?? "");
+		const selection = resolveNewSessionSelection(usable, catalog);
+		const preferredProviderId = selection.providerId ?? usable[0]?.id ?? "";
 		const provider = usable.find((item) => item.id === preferredProviderId);
 		const embedded = provider?.models ?? [];
-		const preferredModelId =
-			catalog.lastUsed?.modelId !== undefined &&
-			embedded.some((model) => model.id === catalog.lastUsed?.modelId)
-				? catalog.lastUsed.modelId
-				: (embedded[0]?.id ?? "");
 		setProviderId(preferredProviderId);
-		setModelId(preferredModelId);
-		setModels(embedded);
+		setModelId(selection.modelId ?? embedded[0]?.id ?? "");
+		setReasonLevel(selection.reasonLevel ?? reasonLevel);
 		// `catalog` identity changes only when the catalog state is replaced.
-	}, [catalog, catalogStatus, providerId]);
+	}, [activeSession, catalog, catalogStatus, modelId, providerId, reasonLevel]);
 
 	// Fetch model lists for providers without embedded catalog models.
 	useEffect(() => {
@@ -132,6 +162,16 @@ export function Composer() {
 	const usableProviders = (catalog?.providers ?? []).filter(
 		(provider) => provider.configured !== false,
 	);
+	// Keep the selects able to display values that are not present in the fetched lists (e.g. a
+	// session's recorded provider/model when the machine's catalog does not include them).
+	const providerOptions =
+		providerId.length === 0 || usableProviders.some((provider) => provider.id === providerId)
+			? usableProviders
+			: [...usableProviders, { id: providerId, name: providerId, configured: true }];
+	const modelOptions =
+		modelId.length === 0 || models.some((model) => model.id === modelId)
+			? models
+			: [{ id: modelId, name: modelId }, ...models];
 	const catalogUnavailable =
 		catalogStatus === "error" || (catalogStatus === "loaded" && usableProviders.length === 0);
 	const canSend =
@@ -239,11 +279,11 @@ export function Composer() {
 						aria-label="Provider"
 						value={providerId}
 						onChange={(event) => handleProviderChange(event.target.value)}
-						disabled={streaming || usableProviders.length === 0}
+						disabled={streaming || providerOptions.length === 0}
 						className={SELECT_CLASS}
 					>
 						{providerId.length === 0 && <option value="">Provider…</option>}
-						{usableProviders.map((provider) => (
+						{providerOptions.map((provider) => (
 							<option key={provider.id} value={provider.id}>
 								{provider.name}
 							</option>
@@ -254,11 +294,11 @@ export function Composer() {
 						aria-label="Model"
 						value={modelId}
 						onChange={(event) => setModelId(event.target.value)}
-						disabled={streaming || models.length === 0}
+						disabled={streaming || modelOptions.length === 0}
 						className={SELECT_CLASS}
 					>
 						{modelId.length === 0 && <option value="">Model…</option>}
-						{models.map((model) => (
+						{modelOptions.map((model) => (
 							<option key={model.id} value={model.id}>
 								{model.name}
 							</option>

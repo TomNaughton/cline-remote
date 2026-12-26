@@ -2,6 +2,7 @@ import type { ToolApprovalRequest, ToolApprovalResult } from "@cline/core";
 import type {
 	ChatEvent,
 	ChatMessage,
+	ProviderCatalogDefaults,
 	ProviderCatalogItem,
 	ProviderModelView,
 	SendParams,
@@ -55,6 +56,7 @@ export interface AgentRuntime {
 	providerCatalog(): Promise<{
 		providers: ProviderCatalogItem[];
 		lastUsed?: { providerId?: string; modelId?: string };
+		defaults?: ProviderCatalogDefaults;
 	}>;
 	providerModels(providerId: string): Promise<ProviderModelView[]>;
 	setApprovalHandler(handler: (request: ToolApprovalRequest) => Promise<ToolApprovalResult>): void;

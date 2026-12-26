@@ -189,6 +189,22 @@ export function applyChatEvent(state: ChatState, event: ChatEvent): ChatState {
 		case "session.ended":
 			return { ...state, streaming: false };
 
+		case "message.upsert": {
+			const incoming = event.message;
+			const index = state.messages.findIndex((message) => message.id === incoming.id);
+			if (index >= 0) {
+				return {
+					...state,
+					messages: [
+						...state.messages.slice(0, index),
+						incoming,
+						...state.messages.slice(index + 1),
+					],
+				};
+			}
+			return { ...state, messages: [...state.messages, incoming] };
+		}
+
 		default: {
 			const _exhaustive: never = event;
 			return state;

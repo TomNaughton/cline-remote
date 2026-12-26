@@ -16,12 +16,23 @@ export const MachineViewSchema = z.object({
 });
 export type MachineView = z.infer<typeof MachineViewSchema>;
 
+/**
+ * Reasoning efforts Cline accepts for a turn (`ClineCoreStartInput.config.reasoningEffort`
+ * plus `"none"` for "reasoning disabled").
+ */
+export const ReasonLevelSchema = z.enum(["none", "low", "medium", "high", "xhigh", "max"]);
+export type ReasonLevel = z.infer<typeof ReasonLevelSchema>;
+
 export const SessionSummarySchema = z.object({
 	sessionId: z.string(),
 	title: z.string().optional(),
 	status: z.string().optional(),
 	providerId: z.string().optional(),
 	modelId: z.string().optional(),
+	/** Originating Cline client: `web`, `cli`, `vscode`, … (from the session record `source`). */
+	source: z.string().optional(),
+	/** Reasoning level recorded on the session (web-created sessions store it in metadata). */
+	reasonLevel: ReasonLevelSchema.optional(),
 	workspaceRoot: z.string().optional(),
 	createdAt: z.number().optional(),
 	updatedAt: z.number().optional(),
@@ -37,16 +48,35 @@ export const ProviderModelViewSchema = z.object({
 });
 export type ProviderModelView = z.infer<typeof ProviderModelViewSchema>;
 
+export const ProviderReasoningSettingsSchema = z.object({
+	enabled: z.boolean().optional(),
+	effort: z.string().optional(),
+});
+export type ProviderReasoningSettings = z.infer<typeof ProviderReasoningSettingsSchema>;
+
 export const ProviderCatalogItemSchema = z.object({
 	id: z.string(),
 	name: z.string(),
 	models: z.array(ProviderModelViewSchema).optional(),
 	configured: z.boolean().optional(),
+	/** Model currently configured for this provider in Cline's `providers.json`. */
+	currentModelId: z.string().optional(),
+	/** Reasoning settings currently configured for this provider in Cline's `providers.json`. */
+	currentReasoning: ProviderReasoningSettingsSchema.optional(),
 });
 export type ProviderCatalogItem = z.infer<typeof ProviderCatalogItemSchema>;
 
-export const ReasonLevelSchema = z.enum(["none", "low", "medium", "high"]);
-export type ReasonLevel = z.infer<typeof ReasonLevelSchema>;
+/**
+ * Defaults for a new session on this machine: Cline's own "current selection" (the VS Code
+ * extension's act-mode provider/model/reasoning when available), then last-used, then the first
+ * configured provider.
+ */
+export const ProviderCatalogDefaultsSchema = z.object({
+	providerId: z.string().optional(),
+	modelId: z.string().optional(),
+	reasonLevel: ReasonLevelSchema.optional(),
+});
+export type ProviderCatalogDefaults = z.infer<typeof ProviderCatalogDefaultsSchema>;
 
 export const StartSessionParamsSchema = z.object({
 	prompt: z.string().min(1).max(200_000),
@@ -66,6 +96,10 @@ export const SendParamsSchema = z.object({
 	prompt: z.string().min(1).max(200_000),
 	mode: z.enum(["act", "plan"]),
 	userImages: z.array(z.string()).optional(),
+	/** Optional connection overrides applied to the session before the turn runs. */
+	providerId: z.string().min(1).optional(),
+	modelId: z.string().min(1).optional(),
+	reasonLevel: ReasonLevelSchema.optional(),
 });
 export type SendParams = z.infer<typeof SendParamsSchema>;
 

@@ -9,6 +9,27 @@ export const UsageSchema = z.object({
 });
 export type Usage = z.infer<typeof UsageSchema>;
 
+export const ToolEventViewSchema = z.object({
+	id: z.string(),
+	toolCallId: z.string().optional(),
+	name: z.string(),
+	state: z.enum(["input-available", "output-available", "output-error"]),
+	input: z.unknown().optional(),
+	output: z.unknown().optional(),
+	error: z.string().optional(),
+});
+export type ToolEventView = z.infer<typeof ToolEventViewSchema>;
+
+export const ChatMessageSchema = z.object({
+	id: z.string(),
+	role: z.enum(["user", "assistant", "meta", "error"]),
+	text: z.string(),
+	reasoning: z.string().optional(),
+	toolEvents: z.array(ToolEventViewSchema).optional(),
+	createdAt: z.number().optional(),
+});
+export type ChatMessage = z.infer<typeof ChatMessageSchema>;
+
 /**
  * Normalized chat vocabulary: the single event set streamed from agent → server → browser.
  * `type` is the discriminant for every event.
@@ -55,26 +76,11 @@ export const ChatEventSchema = z.discriminatedUnion("type", [
 	}),
 	z.object({ type: z.literal("session.status"), status: z.string() }),
 	z.object({ type: z.literal("session.ended"), reason: z.string().optional() }),
+	/**
+	 * Full-message upsert used when a transcript is mirrored from persisted state rather than
+	 * streamed delta-by-delta (e.g. sessions run by another Cline client such as the VS Code
+	 * extension). The reducer replaces the message with the same `id` in place, or appends it.
+	 */
+	z.object({ type: z.literal("message.upsert"), message: ChatMessageSchema }),
 ]);
 export type ChatEvent = z.infer<typeof ChatEventSchema>;
-
-export const ToolEventViewSchema = z.object({
-	id: z.string(),
-	toolCallId: z.string().optional(),
-	name: z.string(),
-	state: z.enum(["input-available", "output-available", "output-error"]),
-	input: z.unknown().optional(),
-	output: z.unknown().optional(),
-	error: z.string().optional(),
-});
-export type ToolEventView = z.infer<typeof ToolEventViewSchema>;
-
-export const ChatMessageSchema = z.object({
-	id: z.string(),
-	role: z.enum(["user", "assistant", "meta", "error"]),
-	text: z.string(),
-	reasoning: z.string().optional(),
-	toolEvents: z.array(ToolEventViewSchema).optional(),
-	createdAt: z.number().optional(),
-});
-export type ChatMessage = z.infer<typeof ChatMessageSchema>;
