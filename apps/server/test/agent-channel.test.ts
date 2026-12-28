@@ -631,11 +631,11 @@ describe("machine routes", () => {
 		expect(pairing.machineId).toMatch(/^m_/);
 		expect(pairing.name).toBe("my-box");
 		expect(pairing.token).toMatch(/^crp_[A-Za-z0-9_-]+$/);
-		expect(pairing.connectCommand).toContain("npx cline-remote-agent");
 		// Without CLINE_REMOTE_PUBLIC_URL the command points at the listening port via localhost.
 		const listeningPort = new URL(srv.url).port;
-		expect(pairing.connectCommand).toContain(`--server http://localhost:${listeningPort}`);
-		expect(pairing.connectCommand).toContain(`--token ${pairing.token}`);
+		expect(pairing.connectCommand).toBe(
+			`node packages/agent/dist/cli.js --server http://localhost:${listeningPort} --token ${pairing.token} --workspace "/path/to/project"`,
+		);
 		expect(pairing.connectDockerCommand).toContain(pairing.token);
 
 		const machinesResponse = await fetch(`${srv.url}/api/machines`, { headers: { cookie } });
@@ -689,10 +689,18 @@ describe("machine routes", () => {
 			headers: { cookie },
 		});
 		expect(rotate.status).toBe(200);
-		const rotated = (await rotate.json()) as { token: string; connectCommand: string };
+		const rotated = (await rotate.json()) as Pick<
+			PairingResponse,
+			"token" | "connectCommand" | "connectDockerCommand"
+		>;
 		expect(rotated.token).toMatch(/^crp_/);
 		expect(rotated.token).not.toBe(pairing.token);
-		expect(rotated.connectCommand).toContain(`--token ${rotated.token}`);
+		expect(rotated.connectCommand).toBe(
+			pairing.connectCommand.replace(pairing.token, rotated.token),
+		);
+		expect(rotated.connectDockerCommand).toBe(
+			pairing.connectDockerCommand.replace(pairing.token, rotated.token),
+		);
 
 		const closed = await agent.closed;
 		expect(closed.code).toBe(WS_CLOSE.revoked);

@@ -49,7 +49,7 @@ type UpgradeRequest = Pick<FastifyRequest, "headers" | "query">;
 
 /**
  * Extracts the pairing token from an upgrade request. `Authorization: Bearer <token>` wins over
- * the `?token=` query convenience (used by `npx cline-remote-agent … --token`).
+ * the `?token=` query parameter.
  * Returns `undefined` when the header is present but malformed, or no credential is supplied.
  */
 export function extractAgentToken(request: UpgradeRequest): string | undefined {

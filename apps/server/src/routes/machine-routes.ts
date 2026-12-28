@@ -17,8 +17,12 @@ export interface MachineRoutesDeps {
 const MAX_NAME_LENGTH = 80;
 const AUDIT_PAGE_LIMIT = 100;
 
-function buildConnectCommand(baseUrl: string, token: string): string {
-	return `npx cline-remote-agent --server ${baseUrl} --token ${token} --workspace /path/to/repo`;
+function pairingDetails(baseUrl: string, token: string) {
+	return {
+		token,
+		connectCommand: `node packages/agent/dist/cli.js --server ${baseUrl} --token ${token} --workspace "/path/to/project"`,
+		connectDockerCommand: buildConnectDockerCommand(baseUrl, token),
+	};
 }
 
 function buildConnectDockerCommand(baseUrl: string, token: string): string {
@@ -28,7 +32,7 @@ function buildConnectDockerCommand(baseUrl: string, token: string): string {
 		`-e CLINE_REMOTE_TOKEN=${token}`,
 		// Cline's data dir is `~/.cline/data` (settings/, sessions/, db/) — mount `~/.cline` rw.
 		"-e CLINE_DATA_DIR=/home/node/.cline/data",
-		"-v /path/to/repo:/workspace",
+		'-v "/path/to/project:/workspace"',
 		"-v ~/.cline:/home/node/.cline",
 		"cline-remote-agent",
 		"--workspace /workspace",
@@ -85,9 +89,7 @@ export function createMachineRoutes(deps: MachineRoutesDeps): FastifyPluginAsync
 			return reply.code(200).send({
 				machineId: machine.id,
 				name: machine.name,
-				token,
-				connectCommand: buildConnectCommand(baseUrl, token),
-				connectDockerCommand: buildConnectDockerCommand(baseUrl, token),
+				...pairingDetails(baseUrl, token),
 			});
 		});
 
@@ -107,10 +109,7 @@ export function createMachineRoutes(deps: MachineRoutesDeps): FastifyPluginAsync
 					machineId: machine.id,
 					action: "machine.token_rotated",
 				});
-				return {
-					token,
-					connectCommand: buildConnectCommand(publicUrl(), token),
-				};
+				return pairingDetails(publicUrl(), token);
 			},
 		);
 

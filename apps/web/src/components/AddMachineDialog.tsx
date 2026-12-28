@@ -1,13 +1,7 @@
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
-import { api, HttpError, type PairingTokenResponse } from "../api/http";
+import { api, HttpError, type PairingTokenResponse, type RotateTokenResponse } from "../api/http";
 import { useAppStore } from "../lib/store";
 import { useFocusTrap } from "../lib/use-focus-trap";
-
-export interface TokenDetails {
-	token: string;
-	connectCommand: string;
-	connectDockerCommand?: string;
-}
 
 function CopyableCommand({ label, command }: { label: string; command: string }) {
 	const [copied, setCopied] = useState(false);
@@ -47,7 +41,7 @@ function CopyableCommand({ label, command }: { label: string; command: string })
 }
 
 /** Token-once panel shared by the create and rotate pairing dialogs. */
-export function TokenDetailsView({ details }: { details: TokenDetails }) {
+export function TokenDetailsView({ details }: { details: RotateTokenResponse }) {
 	return (
 		<div className="space-y-3">
 			<p className="rounded-lg border border-amber-700/60 bg-amber-950/60 px-3 py-2 text-xs text-amber-200">
@@ -55,9 +49,24 @@ export function TokenDetailsView({ details }: { details: TokenDetails }) {
 				token from the machine menu.
 			</p>
 			<CopyableCommand label="Pairing token" command={details.token} />
-			<CopyableCommand label="Run with npx" command={details.connectCommand} />
+			<p className="text-xs text-slate-300">
+				Replace <code>/path/to/project</code> with the full project path on the Cline machine. For
+				another machine or a Docker agent, use an HTTPS server URL reachable from there.
+			</p>
+			<p className="text-xs text-slate-300">
+				Run the Node.js command from the cline-remote repository. For the first build, run{" "}
+				<code>npm ci</code>, then <code>npm run build:protocol</code> and{" "}
+				<code>npm run build --workspace cline-remote-agent</code>.
+			</p>
+			<CopyableCommand label="Run with Node.js 22+" command={details.connectCommand} />
 			{details.connectDockerCommand !== undefined && (
-				<CopyableCommand label="Run with Docker" command={details.connectDockerCommand} />
+				<div className="space-y-2">
+					<p className="text-xs text-slate-300">
+						For Docker, build the image first with{" "}
+						<code>docker build -t cline-remote-agent --target agent .</code>
+					</p>
+					<CopyableCommand label="Run with Docker" command={details.connectDockerCommand} />
+				</div>
 			)}
 		</div>
 	);
@@ -180,13 +189,7 @@ export function AddMachineDialog({ open, onClose }: AddMachineDialogProps) {
 		>
 			{result ? (
 				<div className="space-y-4">
-					<TokenDetailsView
-						details={{
-							token: result.token,
-							connectCommand: result.connectCommand,
-							connectDockerCommand: result.connectDockerCommand,
-						}}
-					/>
+					<TokenDetailsView details={result} />
 					<p className="text-xs text-slate-500">
 						<strong className="font-medium text-slate-400">{result.name}</strong> appears offline in
 						the sidebar until the agent connects with this token.

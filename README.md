@@ -1,90 +1,80 @@
 # Cline Remote
 
-A self-hosted web application that lets you **see and control Cline sessions running on another machine** from any browser. It is built on Cline's public [`@cline/core`](https://www.npmjs.com/package/@cline/core) **Hub** runtime.
+Check on Cline from your phone, tablet or laptop. **Cline Remote** is an independent, self-hosted web app built on [`@cline/core`](https://www.npmjs.com/package/@cline/core). Your projects and tools stay on the machines where you run Cline.
 
-**Windows x64** users can use the [Cline Remote desktop installer](desktop/README.md) to run the website, the local relay or both without a command prompt. The tray icon, website and relay each have their own sign-in preference. For Docker and command-line setup, follow the guide below.
+- **Follow a VS Code session** as the extension saves updates. Choose **Take over in Hub** to continue the conversation from your browser. Use one client at a time to avoid conflicting writes.
+- **Start a task in the browser** and review tool requests there. Turn off **Auto-approve tools** before sending your first message. It's on by default for new sessions. Terminal sessions still ask for approval in the original terminal.
+- **Switch between machines** in one dashboard. Pick a workspace on each machine, search sessions and compare changes against checkpoints.
 
+[Windows x64 installer](https://github.com/TomNaughton/cline-remote/releases/latest) · [Docker quickstart](#docker-quickstart) · [Phone and remote access](#exposing-it-safely) · [Troubleshooting](#troubleshooting) · [Report an issue](https://github.com/TomNaughton/cline-remote/issues)
+
+## Quickstart
+
+Try it on the computer where you already use Cline. You'll need a configured Cline provider and a project folder you trust. Both setups below start locally. To connect from a phone or another computer, [configure HTTPS](#exposing-it-safely) first.
+
+### Windows x64
+
+1. Download `ClineRemote-Setup-x64.exe` from the [latest release](https://github.com/TomNaughton/cline-remote/releases/latest). The installer is unsigned. To verify the download, run `Get-FileHash .\ClineRemote-Setup-x64.exe -Algorithm SHA256` in PowerShell and compare the hash with `SHA256SUMS.txt` from the same release.
+2. Run the installer and open **Cline Remote**. In **General**, select **Website** and **Relay**. Set an admin password. Leave the **Remote pairing** fields blank so the relay pairs automatically.
+3. Select **Save and start**. When the tray shows **Website · Running** and **Relay · Connected**, open [the local dashboard](http://127.0.0.1:8080), sign in as `admin` and [try your first session](#try-your-first-session).
+
+The installer includes Node.js and the agent. See the [Windows guide](desktop/README.md) for startup settings or to connect another PC to an existing website.
+
+### Docker quickstart
+
+Run the web server in Docker and the agent on the host so it can use your Cline profile and project paths. You'll need Git, Docker with Compose v2, Node.js 22 or newer and npm. Run these commands from the same terminal.
+
+**1. Clone the repository and create the configuration.** Skip the copy if you already have a `.env` file.
+
+```sh
+git clone https://github.com/TomNaughton/cline-remote.git
+cd cline-remote
+cp .env.example .env
 ```
- Browser (anywhere)                Docker host (machine A)                     Cline machine (machine B)
-┌──────────────────┐   HTTPS/WSS   ┌───────────────────────────┐   WSS (out)   ┌──────────────────────────┐
-│ React SPA        │ ◄───────────► │ cline-remote server       │ ◄──────────── │ cline-remote-agent       │
-│ (served by       │  cookie auth  │ Fastify + ws + SQLite     │  Bearer pair  │  ClineCore (hub mode)    │
-│  the server)     │               │ /ws/browser   /ws/agent   │  token        │  ensureDetachedHubServer │
-└──────────────────┘               └───────────────────────────┘               └───────────┬──────────────┘
-                                                                                            │ ws://127.0.0.1:P/hub
-                                                                                 ┌──────────▼──────────────┐
-                                                                                 │ Cline Hub daemon (Cline)│
-                                                                                 │ sessions, tools, creds  │
-                                                                                 └─────────────────────────┘
+
+In `.env`, replace the example value of `CLINE_REMOTE_ADMIN_PASSWORD` with a long random password. The server creates the `admin` account on first boot. For local access only, change `"8080:8080"` in `docker-compose.yml` to `"127.0.0.1:8080:8080"` before starting the server.
+
+**2. Start the server and build the agent.**
+
+```sh
+docker compose up -d --build
+npm ci
+npm run build:protocol
+npm run build --workspace cline-remote-agent
 ```
 
-- The **server** (Docker, machine A) serves the React SPA, authenticates browsers with a password + signed cookie, and relays WebSocket traffic between browsers (`/ws/browser`) and agents (`/ws/agent`).
-- The **agent** runs on the machine where Cline lives (machine B). It **dials out** to the server (works behind NAT/firewalls), attaches to or spawns the local **Cline Hub daemon**, creates/drives sessions through `@cline/core` in hub mode, and routes tool-approval requests to the browser.
-- The **Cline Hub** keeps binding `127.0.0.1`; it owns sessions, tool execution, provider credentials and checkpoints. Provider API keys never leave the Cline machine.
+Open [the health endpoint](http://127.0.0.1:8080/healthz) and look for `"ok":true`. Then open [the dashboard](http://127.0.0.1:8080) and sign in as `admin` with the password you set in `.env`.
 
----
+**3. Pair this computer.** Under **Machines**, select **+ Add**, enter a name and select **Generate pairing token**. Save the **Pairing token** securely. It's shown only once. Copy **Run with Node.js 22+** from the dialog. It already includes your token and server address.
 
-## Quickstart (single host, ~2 minutes)
+Replace `/path/to/project` with the full path to your project on this computer and run the command from the `cline-remote` directory. Here's an example with the token abbreviated.
 
-**Prerequisites:** Docker Engine 24+ (or Docker Desktop) with Compose v2, and a machine that can run Cline (Node ≥ 22 `npx`, or Docker — see [Requirements on the Cline machine](#requirements-on-the-cline-machine)).
+```sh
+node packages/agent/dist/cli.js --server http://127.0.0.1:8080 --token crp_... --workspace "/path/to/project"
+```
 
-1. **Get the code and set a password.**
+Keep the terminal open. When the machine appears online, it's ready for a session. To reconnect later, run the same command with the saved token. See [Keep the agent running](#keep-the-agent-running) for background startup or [Docker agent](#docker-agent) to run the agent in a container.
 
-   ```bash
-   git clone <this repo> cline-remote && cd cline-remote
-   cp .env.example .env          # PowerShell: Copy-Item .env.example .env
-   ```
+### Try your first session
 
-   Edit `.env` and set `CLINE_REMOTE_ADMIN_PASSWORD` to a long random value (e.g. `openssl rand -base64 32`). On first boot the server creates the `admin` account with this password; additional `operator`/`viewer` accounts are managed from the **Users** dialog (admin only).
+1. Select the connected machine and **+ New session**. Choose a trusted **Workspace**, then open **Options** to check your provider and model.
+2. Clear **Auto-approve tools** before sending a message. To make this the default for future sessions in this browser, turn it off in **Settings → Defaults** too.
+3. Try *“Use a tool to list the top-level files in this workspace and explain what the project does. Leave the files unchanged.”* Review the tool request and choose **Approve** or **Reject**.
 
-2. **Start the server.**
+If the workspace or provider is missing, check the [Cline requirements](#requirements-on-the-cline-machine). For existing VS Code and terminal sessions, see [session limitations](#limitations--roadmap).
 
-   ```bash
-   docker compose up -d --build
-   curl http://localhost:8080/healthz
-   # {"ok":true,"version":"0.1.0","machinesOnline":0,"uptimeSec":1}
-   ```
-
-3. **Open `http://localhost:8080`** in a browser and **Sign in** as `admin` with the password from `.env` (the username is prefilled on single-user bootstrap installs).
-
-4. **Add the machine.** In the **Machines** section of the sidebar click **+ Add** (or **Add a machine** when the list is empty), give it a name (e.g. `workstation`), click **Generate pairing token**, and copy the command shown. The token (`crp_…`) is displayed **only once** — the server stores only its SHA-256 hash.
-
-5. **Run the agent on the Cline machine** (machine B). The dialog shows both an `npx cline-remote-agent …` command and a Docker command; use whichever fits:
-
-   ```bash
-   # Node >= 22 on the Cline machine, from a build of this repo (the agent is not published to npm yet):
-   npm ci && npm run build
-   node packages/agent/dist/cli.js --server http://<server-host>:8080 --token crp_... --workspace /path/to/repo
-
-   # ...or the Docker agent image (built from this repo):
-   docker build -t cline-remote-agent --target agent .
-   docker run --rm \
-     -e CLINE_REMOTE_SERVER=http://<server-host>:8080 \
-     -e CLINE_REMOTE_TOKEN=crp_... \
-     -e CLINE_DATA_DIR=/home/node/.cline/data \
-     -v "$HOME/.cline:/home/node/.cline" \
-     -v /path/to/repo:/workspace \
-     cline-remote-agent --workspace /workspace
-   ```
-
-   The machine card turns **green** (online) within a few seconds. If the server is not reachable as `http://localhost:8080` from machine B, set `CLINE_REMOTE_PUBLIC_URL` in `.env` so the dialog shows the right address (see [Exposing it safely](#exposing-it-safely)).
-
-6. **Start a session.** Select the machine, click **+ New session**, pick provider/model (populated from the Cline machine's configured providers), type a prompt and send. Streamed text, reasoning, and tool cards appear live. **Auto-approve tools** is on by default, so new sessions let Cline run tools without asking you in the browser; untick it in the composer (or change the default in **Settings**) to approve each tool instead — when an approval is requested, an approval dialog opens with **Approve** / **Reject** (first decision wins; after 10 minutes a pending request expires and is treated as rejected). **Abort** stops the current turn, **Stop** ends the session, and the trash icon deletes it.
-
-**Checkpoints (git workspaces):** for sessions whose workspace is a trusted git repository, messages with a checkpoint anchor show a **Checkpoint #N · hh:mm** marker; its menu (or the session context menu → **Checkpoints…**) offers **Compare** and **Restore** (files, task only, or files & task). A task restore forks a new session, and workspace restores require the branch to still match the checkpoint. See `plans/23-checkpoint-restore.md`.
-
-> **Note on `npx cline-remote-agent`:** the pairing dialog prints an `npx cline-remote-agent --server … --token … --workspace …` command. The `cline-remote-agent` package is currently `private` and not published to npm, so until it is published, either build it from this repo (above) or use the Docker agent image — the CLI flags are identical.
+**Trying Cline Remote?** [Share feedback or report a bug](https://github.com/TomNaughton/cline-remote/issues/new). Include your OS, setup method and where you started the session (browser, VS Code or terminal). Remove pairing tokens, credentials and private project details from screenshots and logs.
 
 ---
 
 ## Requirements on the Cline machine
 
-- **Node ≥ 22** (for `node packages/agent/dist/cli.js` / `npx`) **or** Docker (for the `agent` image target). The agent spawns the Cline Hub daemon with the same Node binary (`process.execPath`) — no Bun or `cline` CLI binary is required.
-- **Cline provider credentials** in the Cline data directory (`~/.cline/data` by default — the folder holding `settings/`, `sessions/`, `db/`; overridable via `CLINE_DATA_DIR`): run `cline auth` there, or use any machine where Cline (CLI or desktop) is already configured. The agent sets `CLINE_DATA_DIR` _before_ spawning the hub, so the hub uses the same credentials.
-- **A workspace directory** — the repo/folder Cline should work in (a git repository is recommended so changes are reviewable). It must exist before the agent starts.
-- Outbound network access to the server's `/ws/agent` endpoint (HTTPS/WSS if the server is exposed over TLS).
+- **Runtime** — The Windows installer and Docker agent include Node.js. To build the agent from source, use Node.js 22 or newer and npm.
+- **Provider** — The agent uses Cline's data directory (`~/.cline/data` by default). Use a profile with a configured provider or run `cline auth` as the same user. Set `CLINE_DATA_DIR` if your profile is elsewhere.
+- **Workspace** — Choose an existing folder on the machine running the agent. Cline needs to trust the folder before it can run tools. See [Choosing a session workspace](#choosing-a-session-workspace).
+- **Network** — The agent opens an outbound WebSocket to the server at `/ws/agent`. For a separate server, use its HTTPS address and set `CLINE_REMOTE_PUBLIC_URL` as described in [Exposing it safely](#exposing-it-safely).
 
-The agent attaches to a Cline Hub that is already running (e.g. started by your `cline` CLI) or spawns a detached one on demand. The hub daemon is shared with your CLI/desktop and is **not** stopped when the agent exits. See [Limitations](#limitations--roadmap) for what that implies for terminal sessions.
+The agent connects to an existing Cline Hub or launches one on demand. The Hub shares session history with the CLI and keeps running when the agent exits.
 
 ---
 
@@ -449,7 +439,21 @@ Kept in sync with `apps/server/src/config.ts` and `.env.example`. `docker-compos
 
 ## Architecture & protocol
 
-Data flow: **Cline Hub → agent → relay server → browser**, and commands/approvals in reverse.
+The server hosts the dashboard and relays messages between browsers and paired agents. Each agent connects out to the server and talks to Cline Hub over loopback. The server and agent can run on the same computer or on separate machines.
+
+```text
+ Browser (anywhere)                Docker host (machine A)                     Cline machine (machine B)
+┌──────────────────┐   HTTPS/WSS   ┌───────────────────────────┐   WSS (out)   ┌──────────────────────────┐
+│ React SPA        │ ◄───────────► │ cline-remote server       │ ◄──────────── │ cline-remote-agent       │
+│ (served by       │  cookie auth  │ Fastify + ws + SQLite     │  Bearer pair  │  ClineCore (hub mode)    │
+│  the server)     │               │ /ws/browser   /ws/agent   │  token        │  ensureDetachedHubServer │
+└──────────────────┘               └───────────────────────────┘               └───────────┬──────────────┘
+                                                                                            │ ws://127.0.0.1:P/hub
+                                                                                 ┌──────────▼──────────────┐
+                                                                                 │ Cline Hub daemon (Cline)│
+                                                                                 │ sessions, tools, creds  │
+                                                                                 └─────────────────────────┘
+```
 
 | Endpoint                                                                                                                             | Auth                          | Purpose                                                                                                                                               |
 | ------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |

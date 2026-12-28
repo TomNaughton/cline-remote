@@ -40,17 +40,15 @@ export interface UpdateUserInput {
 	password?: string;
 }
 
-export interface PairingTokenResponse {
-	machineId: string;
-	name: string;
+export interface RotateTokenResponse {
 	token: string;
 	connectCommand: string;
 	connectDockerCommand: string;
 }
 
-export interface RotateTokenResponse {
-	token: string;
-	connectCommand: string;
+export interface PairingTokenResponse extends RotateTokenResponse {
+	machineId: string;
+	name: string;
 }
 
 export interface AuditEntryView {

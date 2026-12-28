@@ -1,6 +1,6 @@
 import type { MachineView } from "@cline-remote/protocol";
 import { useEffect, useState } from "react";
-import { type AuditEntryView, api, HttpError } from "../api/http";
+import { type AuditEntryView, api, HttpError, type RotateTokenResponse } from "../api/http";
 import { copyWithFeedback } from "../lib/clipboard";
 import { type ContextMenuItem, openContextMenuFromEvent } from "../lib/context-menu";
 import { formatRelativeTime, shortId, truncate } from "../lib/format";
@@ -140,10 +140,8 @@ function RevokeDialog({ machine, pending, onCancel, onConfirm }: RevokeDialogPro
 	);
 }
 
-interface RotateResult {
+interface RotateResult extends RotateTokenResponse {
 	machine: MachineView;
-	token: string;
-	connectCommand: string;
 }
 
 /**
@@ -173,11 +171,7 @@ export function MachineList() {
 	const handleRotate = async (machine: MachineView) => {
 		try {
 			const result = await api.rotateToken(machine.id);
-			setRotateResult({
-				machine,
-				token: result.token,
-				connectCommand: result.connectCommand,
-			});
+			setRotateResult({ machine, ...result });
 			void refreshMachines().catch(() => {
 				// The socket's `machines` frame also refreshes the list.
 			});
@@ -332,12 +326,7 @@ export function MachineList() {
 					onClose={() => setRotateResult(undefined)}
 				>
 					<div className="space-y-4">
-						<TokenDetailsView
-							details={{
-								token: rotateResult.token,
-								connectCommand: rotateResult.connectCommand,
-							}}
-						/>
+						<TokenDetailsView details={rotateResult} />
 						<p className="text-xs text-slate-500">
 							The previous token no longer works and the machine was disconnected.
 						</p>
