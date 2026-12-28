@@ -184,6 +184,15 @@ export class BrowserSocket {
 		});
 	}
 
+	respondQuestion(machineId: string, questionId: string, answer: string): void {
+		this.sendRaw({
+			t: "question.respond",
+			machineId,
+			questionId,
+			answer,
+		});
+	}
+
 	private open(): void {
 		this.welcomed = false;
 		let socket: WebSocket;

@@ -14,13 +14,55 @@ describe("auth routes", () => {
 		server = await startTestServer();
 		const { response, cookie } = await login(server.url);
 		expect(response.status).toBe(200);
-		expect(await response.json()).toEqual({ user: { name: "admin" } });
+		expect(await response.json()).toEqual({
+			user: { id: expect.any(String) as unknown, username: "admin", role: "admin" },
+		});
 		expect(cookie.startsWith("cr_session=")).toBe(true);
 		const setCookie = response.headers.get("set-cookie") ?? "";
 		expect(setCookie).toContain("HttpOnly");
 		expect(setCookie).toContain("SameSite=Lax");
 		expect(setCookie).toContain("Path=/");
 		expect(setCookie).toContain("Max-Age=604800");
+	});
+
+	it("accepts the legacy password-only body for the bootstrap admin (deprecated grace)", async () => {
+		server = await startTestServer();
+		const response = await fetch(`${server.url}/api/auth/login`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ password: TEST_ADMIN_PASSWORD }),
+		});
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({
+			user: { id: expect.any(String) as unknown, username: "admin", role: "admin" },
+		});
+	});
+
+	it("rejects a password-only body that does not match the bootstrap secret", async () => {
+		server = await startTestServer();
+		const response = await fetch(`${server.url}/api/auth/login`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ password: "wrong" }),
+		});
+		expect(response.status).toBe(401);
+	});
+
+	it("reports bootstrap mode only while the single admin account exists", async () => {
+		server = await startTestServer();
+		const before = await fetch(`${server.url}/api/auth/mode`);
+		expect(before.status).toBe(200);
+		expect(await before.json()).toEqual({ bootstrap: true });
+
+		const { cookie } = await login(server.url);
+		const created = await fetch(`${server.url}/api/users`, {
+			method: "POST",
+			headers: { "content-type": "application/json", cookie },
+			body: JSON.stringify({ username: "viewer", password: "pw", role: "viewer" }),
+		});
+		expect(created.status).toBe(200);
+		const after = await fetch(`${server.url}/api/auth/mode`);
+		expect(await after.json()).toEqual({ bootstrap: false });
 	});
 
 	it("rejects a wrong password with 401 and audits the failure", async () => {
@@ -62,7 +104,9 @@ describe("auth routes", () => {
 		const { cookie } = await login(server.url);
 		const authenticated = await fetch(`${server.url}/api/auth/me`, { headers: { cookie } });
 		expect(authenticated.status).toBe(200);
-		expect(await authenticated.json()).toEqual({ user: { name: "admin" } });
+		expect(await authenticated.json()).toEqual({
+			user: { id: expect.any(String) as unknown, username: "admin", role: "admin" },
+		});
 	});
 
 	it("rejects a forged cookie", async () => {

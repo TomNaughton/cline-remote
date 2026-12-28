@@ -1,15 +1,21 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { ROLES, type Role } from "@cline-remote/protocol";
 
 export const SESSION_COOKIE = "cr_session";
 export const DEFAULT_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 export interface SessionUser {
-	name: string;
+	/** User id (`u_<uuid>`). */
+	id: string;
+	username: string;
+	role: Role;
 }
 
 export interface SessionPayload {
-	/** Subject — the user name ("admin"). */
+	/** Subject — the user id. */
 	sub: string;
+	username: string;
+	role: Role;
 	/** Issued-at, epoch milliseconds. */
 	iat: number;
 	/** Expiry, epoch milliseconds. */
@@ -40,7 +46,13 @@ export function issueSessionCookie(
 	if (secret.length === 0) throw new Error("Session secret must not be empty");
 	const now = options.now ?? Date.now();
 	const ttlMs = options.ttlMs ?? DEFAULT_SESSION_TTL_MS;
-	const payload: SessionPayload = { sub: user.name, iat: now, exp: now + ttlMs };
+	const payload: SessionPayload = {
+		sub: user.id,
+		username: user.username,
+		role: user.role,
+		iat: now,
+		exp: now + ttlMs,
+	};
 	const payloadPart = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
 	const value = `${payloadPart}.${sign(secret, payloadPart)}`;
 	const maxAgeSec = Math.max(0, Math.floor(ttlMs / 1000));
@@ -89,10 +101,18 @@ export function verifySessionCookie(
 		return null;
 	}
 	if (typeof decoded !== "object" || decoded === null) return null;
-	const { sub, iat, exp } = decoded as Partial<SessionPayload>;
-	if (typeof sub !== "string" || typeof iat !== "number" || typeof exp !== "number") return null;
+	const { sub, username, role, iat, exp } = decoded as Partial<SessionPayload>;
+	if (
+		typeof sub !== "string" ||
+		typeof username !== "string" ||
+		typeof iat !== "number" ||
+		typeof exp !== "number"
+	) {
+		return null;
+	}
+	if (typeof role !== "string" || !(ROLES as readonly string[]).includes(role)) return null;
 	if (!Number.isFinite(exp) || exp <= now) return null;
-	return { sub, iat, exp };
+	return { sub, username, role, iat, exp };
 }
 
 /** Parses a `Cookie` request header into a name→value map (first occurrence wins). */

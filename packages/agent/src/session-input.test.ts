@@ -13,6 +13,23 @@ function params(overrides: Partial<StartSessionParams> = {}): StartSessionParams
 }
 
 describe("buildSessionStartInput", () => {
+	it("records worktreeOf in session metadata only when provided", () => {
+		const withWorktree = buildSessionStartInput(params(), {
+			workspaceRoot: "/home/dev/.cline/worktrees/fix",
+			worktreeOf: "/home/dev/repo",
+		});
+		expect(withWorktree.sessionMetadata).toMatchObject({
+			worktreeOf: "/home/dev/repo",
+		});
+		expect(withWorktree.config).toMatchObject({
+			workspaceRoot: "/home/dev/.cline/worktrees/fix",
+			cwd: "/home/dev/.cline/worktrees/fix",
+		});
+
+		const withoutWorktree = buildSessionStartInput(params(), { workspaceRoot: "/repo" });
+		expect(withoutWorktree.sessionMetadata).not.toHaveProperty("worktreeOf");
+	});
+
 	it("builds the default start input", () => {
 		const input = buildSessionStartInput(params(), { workspaceRoot: "/repo" });
 		expect(input.source).toBe("web");
@@ -25,7 +42,7 @@ describe("buildSessionStartInput", () => {
 			mode: "act",
 			systemPrompt: "",
 			enableTools: true,
-			enableSpawnAgent: true,
+			enableSpawnAgent: false,
 			enableAgentTeams: false,
 			teamName: "cline-remote",
 			missionLogIntervalSteps: 3,
@@ -38,10 +55,12 @@ describe("buildSessionStartInput", () => {
 			systemPrompt: "",
 			maxIterations: undefined,
 			reasonLevel: undefined,
-			autoApproveTools: false,
+			autoApproveTools: true,
+			enableTeams: false,
+			enableSubagents: false,
 		});
-		// Regression: @cline/core defaults autoApproveTools to true; remote sessions must ask.
-		expect(input.toolPolicies).toEqual({ "*": { autoApprove: false } });
+		// Auto-approve is the default (matching @cline/core); tools always carry an explicit policy.
+		expect(input.toolPolicies).toEqual({ "*": { autoApprove: true } });
 		// The prompt is dispatched via `sendMessage` right after the session starts.
 		expect((input as { prompt?: string }).prompt).toBeUndefined();
 	});
@@ -77,8 +96,28 @@ describe("buildSessionStartInput", () => {
 			systemPrompt: "Be brief",
 			maxIterations: 7,
 			reasonLevel: undefined,
-			autoApproveTools: false,
+			autoApproveTools: true,
+			enableTeams: false,
+			enableSubagents: false,
 		});
+	});
+
+	it("defaults to subagents off and agent teams off, persisting both in metadata", () => {
+		const input = buildSessionStartInput(params(), { workspaceRoot: "/repo" });
+		expect(input.config.enableSpawnAgent).toBe(false);
+		expect(input.config.enableAgentTeams).toBe(false);
+		expect(input.sessionMetadata?.enableSubagents).toBe(false);
+		expect(input.sessionMetadata?.enableTeams).toBe(false);
+	});
+
+	it("maps explicit enableTeams and enableSubagents onto config and metadata", () => {
+		const input = buildSessionStartInput(params({ enableTeams: true, enableSubagents: true }), {
+			workspaceRoot: "/repo",
+		});
+		expect(input.config.enableAgentTeams).toBe(true);
+		expect(input.config.enableSpawnAgent).toBe(true);
+		expect(input.sessionMetadata?.enableTeams).toBe(true);
+		expect(input.sessionMetadata?.enableSubagents).toBe(true);
 	});
 
 	it("maps reasonLevel to thinking/reasoningEffort", () => {
@@ -102,7 +141,36 @@ describe("buildSessionStartInput", () => {
 		expect(unset.config.reasoningEffort).toBeUndefined();
 	});
 
-	it("requires approval by default and only auto-approves when explicitly requested", () => {
+	it("carries compaction settings onto config and metadata, omitting them when absent", () => {
+		const configured = buildSessionStartInput(
+			params({ compaction: { enabled: true, strategy: "basic" } }),
+			{ workspaceRoot: "/repo" },
+		);
+		expect(configured.config.compaction).toEqual({ enabled: true, strategy: "basic" });
+		expect(configured.sessionMetadata?.compaction).toEqual({ enabled: true, strategy: "basic" });
+
+		const unset = buildSessionStartInput(params(), { workspaceRoot: "/repo" });
+		expect(unset.config.compaction).toBeUndefined();
+		expect(unset.sessionMetadata).not.toHaveProperty("compaction");
+	});
+
+	it("carries userImages onto the start input, omitting absent or empty lists", () => {
+		const image = "data:image/png;base64,AAAA";
+		const withImages = buildSessionStartInput(params({ userImages: [image] }), {
+			workspaceRoot: "/repo",
+		});
+		expect(withImages.userImages).toEqual([image]);
+
+		const unset = buildSessionStartInput(params(), { workspaceRoot: "/repo" });
+		expect(unset).not.toHaveProperty("userImages");
+
+		const empty = buildSessionStartInput(params({ userImages: [] }), {
+			workspaceRoot: "/repo",
+		});
+		expect(empty).not.toHaveProperty("userImages");
+	});
+
+	it("auto-approves by default and only asks for approval when explicitly requested", () => {
 		const denied = buildSessionStartInput(params({ autoApproveTools: false }), {
 			workspaceRoot: "/repo",
 		});
@@ -116,7 +184,7 @@ describe("buildSessionStartInput", () => {
 		expect(auto.sessionMetadata?.autoApproveTools).toBe(true);
 
 		const unspecified = buildSessionStartInput(params(), { workspaceRoot: "/repo" });
-		expect(unspecified.toolPolicies).toEqual({ "*": { autoApprove: false } });
-		expect(unspecified.sessionMetadata?.autoApproveTools).toBe(false);
+		expect(unspecified.toolPolicies).toEqual({ "*": { autoApprove: true } });
+		expect(unspecified.sessionMetadata?.autoApproveTools).toBe(true);
 	});
 });

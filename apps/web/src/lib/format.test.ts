@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+	formatContextUsage,
 	formatCost,
 	formatRelativeTime,
 	formatTokens,
@@ -47,6 +48,28 @@ describe("formatTokens", () => {
 		expect(formatTokens(1_200)).toBe("1.2k");
 		expect(formatTokens(2_000_000)).toBe("2M");
 		expect(formatTokens(3_450_000_000)).toBe("3.5B");
+	});
+});
+
+describe("formatContextUsage", () => {
+	it("formats used/max with a rounded percentage", () => {
+		expect(formatContextUsage(12_400, 200_000)).toBe("12.4k / 200k · 6 %");
+		expect(formatContextUsage(150_000, 200_000)).toBe("150k / 200k · 75 %");
+		expect(formatContextUsage(125_000, 200_000)).toBe("125k / 200k · 63 %");
+	});
+
+	it("formats sub-1k token counts as plain numbers", () => {
+		expect(formatContextUsage(512, 128_000)).toBe("512 / 128k · 0 %");
+		expect(formatContextUsage(0, 128_000)).toBe("0 / 128k · 0 %");
+	});
+
+	it("returns an empty string when the max is unknown or the input is invalid", () => {
+		expect(formatContextUsage(12_400, undefined)).toBe("");
+		expect(formatContextUsage(12_400, 0)).toBe("");
+		expect(formatContextUsage(12_400, Number.NaN)).toBe("");
+		expect(formatContextUsage(undefined, 200_000)).toBe("");
+		expect(formatContextUsage(Number.NaN, 200_000)).toBe("");
+		expect(formatContextUsage(-5, 200_000)).toBe("");
 	});
 });
 

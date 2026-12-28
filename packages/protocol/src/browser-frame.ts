@@ -1,7 +1,12 @@
 import { z } from "zod";
 import { ChatEventSchema } from "./chat.js";
-import { ApprovalRequestViewSchema, MachineViewSchema } from "./domain.js";
+import {
+	ApprovalRequestViewSchema,
+	MachineViewSchema,
+	QuestionRequestViewSchema,
+} from "./domain.js";
 import { formatIssues, ProtocolError } from "./errors.js";
+import { AuthUserSchema } from "./roles.js";
 import { BROWSER_ALLOWED_METHODS } from "./rpc.js";
 
 export const BrowserToServerFrameSchema = z.discriminatedUnion("t", [
@@ -30,6 +35,12 @@ export const BrowserToServerFrameSchema = z.discriminatedUnion("t", [
 		approved: z.boolean(),
 		reason: z.string().max(2000).optional(),
 	}),
+	z.object({
+		t: z.literal("question.respond"),
+		machineId: z.string(),
+		questionId: z.string(),
+		answer: z.string(),
+	}),
 	z.object({ t: z.literal("ping"), ts: z.number() }),
 ]);
 export type BrowserToServerFrame = z.infer<typeof BrowserToServerFrameSchema>;
@@ -42,7 +53,7 @@ const BrowserFrameByTypeSchema = z.discriminatedUnion("t", [
 	z.object({
 		t: z.literal("welcome"),
 		protocolVersion: z.string(),
-		user: z.object({ name: z.string() }),
+		user: AuthUserSchema,
 		/**
 		 * Server-process epoch. Changes whenever the relay's replay buffer (and therefore its
 		 * per-session `seq` namespace) starts over, so clients can drop stale `since` cursors.
@@ -75,6 +86,17 @@ const BrowserFrameByTypeSchema = z.discriminatedUnion("t", [
 		approved: z.boolean(),
 		reason: z.string().optional(),
 		resolvedBy: z.string().optional(),
+	}),
+	z.object({
+		t: z.literal("question.requested"),
+		machineId: z.string(),
+		...QuestionRequestViewSchema.shape,
+	}),
+	z.object({
+		t: z.literal("question.resolved"),
+		machineId: z.string(),
+		questionId: z.string(),
+		sessionId: z.string(),
 	}),
 	z.object({
 		t: z.literal("notify"),

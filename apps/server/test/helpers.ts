@@ -90,15 +90,41 @@ export async function startTestServer(options: TestServerOptions = {}): Promise<
 export async function login(
 	baseUrl: string,
 	password: string = TEST_ADMIN_PASSWORD,
+	username: string = "admin",
 ): Promise<{ cookie: string; response: Response }> {
 	const response = await fetch(`${baseUrl}/api/auth/login`, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
-		body: JSON.stringify({ password }),
+		body: JSON.stringify({ username, password }),
 	});
 	const setCookie = response.headers.get("set-cookie") ?? "";
 	const cookie = setCookie.split(";")[0] ?? "";
 	return { cookie, response };
+}
+
+export interface CreateUserOptions {
+	username: string;
+	password: string;
+	role: "admin" | "operator" | "viewer";
+}
+
+/** Creates a user via the admin API, then logs in as that user and returns its cookie. */
+export async function createUserAndLogin(
+	baseUrl: string,
+	adminCookie: string,
+	options: CreateUserOptions,
+): Promise<{ id: string; cookie: string }> {
+	const response = await fetch(`${baseUrl}/api/users`, {
+		method: "POST",
+		headers: { "content-type": "application/json", cookie: adminCookie },
+		body: JSON.stringify(options),
+	});
+	if (response.status !== 200) {
+		throw new Error(`create user failed with status ${response.status}`);
+	}
+	const body = (await response.json()) as { user: { id: string } };
+	const { cookie } = await login(baseUrl, options.password, options.username);
+	return { id: body.user.id, cookie };
 }
 
 export interface PairingResponse {

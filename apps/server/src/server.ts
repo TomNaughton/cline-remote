@@ -12,19 +12,27 @@ import Fastify, {
 	type FastifyReply,
 	type FastifyRequest,
 } from "fastify";
+import { bootstrapAdminUser } from "./auth/bootstrap.js";
 import { requireAuth } from "./auth/require-auth.js";
 import type { ServerConfig } from "./config.js";
 import { AuditRepo } from "./db/audit-repo.js";
 import { type Database, openDatabase } from "./db/database.js";
 import { MachinesRepo } from "./db/machines-repo.js";
+import { PushRepo } from "./db/push-repo.js";
+import { UsersRepo } from "./db/users-repo.js";
 import { createLogger, type Logger } from "./log.js";
 import { MachineRegistry } from "./machines/machine-registry.js";
+import { PushService } from "./push/push-service.js";
+import { ensureVapidKeys } from "./push/vapid.js";
 import { ApprovalStore } from "./relay/approval-store.js";
 import { EventBuffer } from "./relay/event-buffer.js";
+import { QuestionStore } from "./relay/question-store.js";
 import { Relay } from "./relay/relay.js";
 import { createAuthRoutes } from "./routes/auth-routes.js";
 import { createHealthRoutes } from "./routes/health-routes.js";
 import { createMachineRoutes } from "./routes/machine-routes.js";
+import { createPushRoutes } from "./routes/push-routes.js";
+import { createUserRoutes } from "./routes/user-routes.js";
 import { type AgentWsOptions, createAgentWsRoutes } from "./ws/agent-ws.js";
 import { type BrowserWsOptions, createBrowserWsRoutes } from "./ws/browser-ws.js";
 
@@ -49,6 +57,7 @@ const SESSION_SECRET_META_KEY = "session_secret";
 
 const ERROR_CODE_STATUS: Record<ErrorCode, number> = {
 	unauthorized: 401,
+	forbidden: 403,
 	rate_limited: 429,
 	not_found: 404,
 	machine_unknown: 404,
@@ -56,6 +65,10 @@ const ERROR_CODE_STATUS: Record<ErrorCode, number> = {
 	machine_offline: 409,
 	machine_replaced: 409,
 	approval_expired: 409,
+	already_exists: 409,
+	not_a_git_repo: 400,
+	invalid_name: 400,
+	git_failed: 400,
 	hub_unavailable: 409,
 	internal: 500,
 	protocol_mismatch: 400,
@@ -203,14 +216,38 @@ export async function buildServer(
 
 	const machinesRepo = new MachinesRepo(db);
 	const auditRepo = new AuditRepo(db);
+	const usersRepo = new UsersRepo(db);
+	// Migration path: first boot with CLINE_REMOTE_ADMIN_PASSWORD creates the `admin` account.
+	bootstrapAdminUser(usersRepo, config, logger);
 	const registry = new MachineRegistry(machinesRepo, logger, auditRepo);
+
+	// Web Push: persist the VAPID keypair (like the cookie secret) and fan approval/turn
+	// events out to subscribed devices. Push failures never affect the browser relay.
+	const vapidKeys = ensureVapidKeys(db);
+	const pushRepo = new PushRepo(db);
+	const pushService = new PushService({
+		repo: pushRepo,
+		keypair: vapidKeys,
+		subject:
+			config.publicUrl?.toLowerCase().startsWith("https://") === true
+				? config.publicUrl
+				: "mailto:admin@localhost",
+		logger,
+	});
+
 	const relay = new Relay({
 		registry,
 		buffer: new EventBuffer(),
 		approvals: new ApprovalStore(),
+		questions: new QuestionStore(),
 		audit: auditRepo,
 		logger,
 		approvalTimeoutMs: config.approvalTimeoutMs,
+		push: (payload, options) => {
+			void pushService
+				.sendToAll(payload, options)
+				.catch((error) => logger.warn({ err: error }, "push delivery failed"));
+		},
 	});
 
 	const https = config.tls
@@ -269,12 +306,12 @@ export async function buildServer(
 
 	await app.register(fastifyCookie);
 	await app.register(fastifyWebsocket);
-	await app.register(createAuthRoutes({ config, audit: auditRepo }));
+	await app.register(createAuthRoutes({ config, audit: auditRepo, users: usersRepo, logger }));
 	await app.register(createHealthRoutes({ registry }));
 
 	// Protected API scope: every `/api/*` route registered inside this plugin requires a session.
 	await app.register(async (api) => {
-		api.addHook("preHandler", requireAuth(config.sessionSecret));
+		api.addHook("preHandler", requireAuth(config.sessionSecret, usersRepo));
 		await api.register(
 			createMachineRoutes({
 				machines: machinesRepo,
@@ -283,6 +320,8 @@ export async function buildServer(
 				publicUrl: resolvePublicUrl,
 			}),
 		);
+		await api.register(createPushRoutes({ repo: pushRepo, keypair: vapidKeys, audit: auditRepo }));
+		await api.register(createUserRoutes({ users: usersRepo, audit: auditRepo }));
 	});
 
 	// Agent channel: pairing-token auth (not cookie auth), `/ws/agent`. Relay hooks forward
@@ -313,7 +352,14 @@ export async function buildServer(
 
 	// Browser channel: cookie auth, `/ws/browser`.
 	await app.register(
-		createBrowserWsRoutes({ config, registry, relay, logger, options: deps.browserWs }),
+		createBrowserWsRoutes({
+			config,
+			registry,
+			relay,
+			users: usersRepo,
+			logger,
+			options: deps.browserWs,
+		}),
 	);
 
 	await registerStaticHost(app, config, logger);

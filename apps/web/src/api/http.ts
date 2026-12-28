@@ -1,4 +1,4 @@
-import type { MachineView } from "@cline-remote/protocol";
+import type { AuthUser, MachineView, Role } from "@cline-remote/protocol";
 
 /** Error thrown by the HTTP helpers; carries the server's `status` and `error` code. */
 export class HttpError extends Error {
@@ -17,6 +17,27 @@ export class HttpError extends Error {
 interface ApiErrorBody {
 	error?: unknown;
 	message?: unknown;
+}
+
+export interface UserView {
+	id: string;
+	username: string;
+	role: Role;
+	disabled: boolean;
+	createdAt: number;
+	updatedAt: number;
+}
+
+export interface CreateUserInput {
+	username: string;
+	password: string;
+	role: Role;
+}
+
+export interface UpdateUserInput {
+	role?: Role;
+	disabled?: boolean;
+	password?: string;
 }
 
 export interface PairingTokenResponse {
@@ -40,6 +61,24 @@ export interface AuditEntryView {
 	sessionId?: string;
 	action: string;
 	detail?: string;
+}
+
+/** A Web Push subscription serialized for the server (`PushSubscription.toJSON()` shape). */
+export interface PushSubscriptionJson {
+	endpoint: string;
+	expirationTime: number | null;
+	keys: { p256dh: string; auth: string };
+}
+
+export interface PushStatusResponse {
+	subscribed: boolean;
+	notifyOnDone: boolean;
+}
+
+export interface PushSubscribeResponse {
+	ok: true;
+	subscribed: boolean;
+	notifyOnDone: boolean;
 }
 
 function parseRetryAfter(response: Response): number | undefined {
@@ -88,10 +127,10 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 export const api = {
-	login(password: string): Promise<{ user: { name: string } }> {
+	login(username: string, password: string): Promise<{ user: AuthUser }> {
 		return request("/api/auth/login", {
 			method: "POST",
-			body: JSON.stringify({ password }),
+			body: JSON.stringify({ username, password }),
 		});
 	},
 
@@ -99,8 +138,39 @@ export const api = {
 		await request<{ ok: true }>("/api/auth/logout", { method: "POST" });
 	},
 
-	me(): Promise<{ user: { name: string } }> {
+	me(): Promise<{ user: AuthUser }> {
 		return request("/api/auth/me");
+	},
+
+	authMode(): Promise<{ bootstrap: boolean }> {
+		return request("/api/auth/mode");
+	},
+
+	listUsers(): Promise<{ users: UserView[] }> {
+		return request("/api/users");
+	},
+
+	createUser(input: CreateUserInput): Promise<{ user: UserView }> {
+		return request("/api/users", {
+			method: "POST",
+			body: JSON.stringify(input),
+		});
+	},
+
+	updateUser(id: string, input: UpdateUserInput): Promise<{ user: UserView }> {
+		return request(`/api/users/${encodeURIComponent(id)}`, {
+			method: "PATCH",
+			body: JSON.stringify(input),
+		});
+	},
+
+	deleteUser(id: string): Promise<{ ok: true }> {
+		return request(`/api/users/${encodeURIComponent(id)}`, { method: "DELETE" });
+	},
+
+	auditAll(limit?: number): Promise<{ entries: AuditEntryView[] }> {
+		const query = limit !== undefined ? `?limit=${encodeURIComponent(String(limit))}` : "";
+		return request(`/api/audit${query}`);
 	},
 
 	listMachines(): Promise<{ machines: MachineView[] }> {
@@ -124,5 +194,37 @@ export const api = {
 
 	auditMachine(id: string): Promise<{ entries: AuditEntryView[] }> {
 		return request(`/api/machines/${encodeURIComponent(id)}/audit`);
+	},
+
+	pushKey(): Promise<{ publicKey: string }> {
+		return request("/api/push/key");
+	},
+
+	pushStatus(endpoint?: string): Promise<PushStatusResponse> {
+		const query =
+			endpoint !== undefined && endpoint.length > 0
+				? `?endpoint=${encodeURIComponent(endpoint)}`
+				: "";
+		return request(`/api/push/status${query}`);
+	},
+
+	pushSubscribe(
+		subscription: PushSubscriptionJson,
+		notifyOnDone?: boolean,
+	): Promise<PushSubscribeResponse> {
+		return request("/api/push/subscribe", {
+			method: "POST",
+			body: JSON.stringify({
+				subscription,
+				...(notifyOnDone !== undefined ? { notifyOnDone } : {}),
+			}),
+		});
+	},
+
+	pushUnsubscribe(endpoint: string): Promise<{ ok: true }> {
+		return request("/api/push/unsubscribe", {
+			method: "POST",
+			body: JSON.stringify({ endpoint }),
+		});
 	},
 };

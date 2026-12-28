@@ -201,6 +201,17 @@ async function setup(overrides: Partial<AgentConfig> = {}): Promise<Harness> {
 		lastUsed: { providerId: "anthropic", modelId: "m1" },
 		workspaceFiles: ["README.md", "src/index.ts"],
 		workspaceCommands: [{ name: "release-notes", kind: "workflow", description: "Draft notes" }],
+		sessionSearchHits: [
+			{
+				sessionId: "sess-0",
+				title: "Existing",
+				workspaceRoot: "/repo",
+				snippet: "the failing test is in index.test.ts",
+				role: "assistant",
+				ordinal: 2,
+				score: 0.8,
+			},
+		],
 	});
 	const controller = new AbortController();
 	const run = runAgent(buildConfig(relay.url, overrides), {
@@ -241,6 +252,7 @@ describe("runAgent", () => {
 		});
 
 		expect(expectOk(await relay.rpc("approvals.pending", {}))).toEqual({ approvals: [] });
+		expect(expectOk(await relay.rpc("questions.pending", {}))).toEqual({ questions: [] });
 
 		const sessions = expectOk(await relay.rpc("sessions.list", { limit: 5 }));
 		expect(sessions.sessions).toEqual([
@@ -252,6 +264,20 @@ describe("runAgent", () => {
 			session: { sessionId: "sess-0", title: "Existing", status: "idle", workspaceRoot: "/repo" },
 		});
 		expect(expectOk(await relay.rpc("sessions.get", { sessionId: "missing" }))).toEqual({});
+		expect(expectOk(await relay.rpc("sessions.search", { query: "failing", limit: 5 }))).toEqual({
+			hits: [
+				{
+					sessionId: "sess-0",
+					title: "Existing",
+					workspaceRoot: "/repo",
+					snippet: "the failing test is in index.test.ts",
+					role: "assistant",
+					ordinal: 2,
+					score: 0.8,
+				},
+			],
+		});
+		expect(runtime.calls.some((call) => call.method === "searchSessions")).toBe(true);
 		expect(expectOk(await relay.rpc("sessions.messages", { sessionId: "sess-0" }))).toEqual({
 			messages: [],
 		});
@@ -389,6 +415,57 @@ describe("runAgent", () => {
 		await run;
 		expect(runtime.disposed).toBe(true);
 	});
+	it("routes ask_question requests and resolves them with question.response", async () => {
+		const { relay, runtime, controller, run } = await setup();
+		const answerPromise = runtime.requestQuestion({
+			sessionId: "sess-1",
+			question: "Which file?",
+			options: ["a.ts", "b.ts"],
+		});
+
+		const requested = await relay.waitFor("question.request");
+		expect(requested.questionId.startsWith("question_")).toBe(true);
+		expect(requested.sessionId).toBe("sess-1");
+		expect(requested.question).toBe("Which file?");
+		expect(requested.options).toEqual(["a.ts", "b.ts"]);
+
+		const pending = expectOk(await relay.rpc("questions.pending", {}));
+		expect(pending.questions).toEqual([
+			expect.objectContaining({ questionId: requested.questionId, sessionId: "sess-1" }),
+		]);
+
+		relay.send({
+			t: "question.response",
+			questionId: requested.questionId,
+			sessionId: "sess-1",
+			answer: "b.ts",
+			answeredBy: "browser_1",
+		});
+		await expect(answerPromise).resolves.toBe("b.ts");
+		expect(expectOk(await relay.rpc("questions.pending", {}))).toEqual({ questions: [] });
+
+		controller.abort();
+		await run;
+	});
+
+	it("resolves a pending question with a blank answer when the session stops", async () => {
+		const { relay, runtime, controller, run } = await setup();
+		const answerPromise = runtime.requestQuestion({
+			sessionId: "sess-0",
+			question: "Which file?",
+			options: ["a.ts", "b.ts"],
+		});
+		await relay.waitFor("question.request");
+
+		expect(expectOk(await relay.rpc("sessions.stop", { sessionId: "sess-0" }))).toEqual({
+			ok: true,
+		});
+		await expect(answerPromise).resolves.toBe("");
+
+		controller.abort();
+		await run;
+	});
+
 	it("times out unanswered approvals and reports the resolved frame to the relay", async () => {
 		const { relay, runtime, controller, run } = await setup({ approvalTimeoutMs: 60 });
 		runtime.onStartSession = async (_params, _ctx, sessionId) => {

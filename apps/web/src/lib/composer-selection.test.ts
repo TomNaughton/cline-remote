@@ -1,6 +1,8 @@
 import type { ProviderCatalogItem, SessionSummary } from "@cline-remote/protocol";
 import { describe, expect, it } from "vitest";
 import {
+	applySelectionPreference,
+	autoApproveForSession,
 	reasonLevelFromProviderReasoning,
 	resolveActiveSessionSelection,
 	resolveNewSessionSelection,
@@ -107,5 +109,75 @@ describe("composer selection", () => {
 		});
 		expect(selection.modelId).toBe("deepseek/deepseek-v4.1-flash-1214");
 		expect(selection.reasonLevel).toBe("xhigh");
+	});
+});
+
+describe("mode selection preference", () => {
+	const base = { providerId: "ollama", modelId: "qwen3.8:27b", reasonLevel: "none" as const };
+
+	it("returns the base selection unchanged when no preference exists", () => {
+		expect(applySelectionPreference(base, undefined, usable)).toEqual(base);
+	});
+
+	it("applies a stored provider/model/reasoning preference", () => {
+		expect(
+			applySelectionPreference(
+				base,
+				{ providerId: "openrouter", modelId: "other/model", reasonLevel: "high" },
+				usable,
+			),
+		).toEqual({
+			providerId: "openrouter",
+			modelId: "other/model",
+			reasonLevel: "high",
+		});
+	});
+
+	it("keeps base fields the preference does not specify", () => {
+		expect(applySelectionPreference(base, { reasonLevel: "max" }, usable)).toEqual({
+			providerId: "ollama",
+			modelId: "qwen3.8:27b",
+			reasonLevel: "max",
+		});
+	});
+
+	it("ignores a preferred provider that is not available on this machine", () => {
+		expect(
+			applySelectionPreference(
+				base,
+				{ providerId: "missing", modelId: "m", reasonLevel: "low" },
+				usable,
+			),
+		).toEqual({
+			providerId: "ollama",
+			modelId: "qwen3.8:27b",
+			reasonLevel: "low",
+		});
+	});
+
+	it("falls back to the preferred provider's current model when its model is invalid", () => {
+		expect(
+			applySelectionPreference(base, { providerId: "openrouter", modelId: "not/embedded" }, usable),
+		).toEqual({
+			providerId: "openrouter",
+			modelId: "deepseek/deepseek-v4.1-flash-1214",
+			reasonLevel: "none",
+		});
+	});
+});
+
+describe("auto-approve selection", () => {
+	it("reflects the active session's recorded auto-approve policy", () => {
+		expect(autoApproveForSession({ sessionId: "s1", autoApproveTools: true }, false)).toBe(true);
+		expect(autoApproveForSession({ sessionId: "s2", autoApproveTools: false }, true)).toBe(false);
+	});
+
+	it("treats a session without the field (legacy) as asking", () => {
+		expect(autoApproveForSession({ sessionId: "s3" }, true)).toBe(false);
+	});
+
+	it("uses the fallback for a new session", () => {
+		expect(autoApproveForSession(undefined, false)).toBe(false);
+		expect(autoApproveForSession(undefined, true)).toBe(true);
 	});
 });

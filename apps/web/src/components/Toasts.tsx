@@ -1,4 +1,6 @@
 import { useEffect } from "react";
+import { copyWithFeedback } from "../lib/clipboard";
+import { openContextMenuFromEvent } from "../lib/context-menu";
 import { type Toast, useAppStore } from "../lib/store";
 
 const TOAST_STYLES: Record<Toast["level"], string> = {
@@ -11,6 +13,7 @@ const AUTO_DISMISS_MS = 6_000;
 
 function ToastItem({ toast }: { toast: Toast }) {
 	const dismiss = useAppStore((state) => state.actions.dismissToast);
+	const pushToast = useAppStore((state) => state.actions.pushToast);
 
 	useEffect(() => {
 		if (toast.persistent) return;
@@ -19,8 +22,23 @@ function ToastItem({ toast }: { toast: Toast }) {
 	}, [toast.id, toast.persistent, dismiss]);
 
 	return (
+		// biome-ignore lint/a11y/noStaticElementInteractions: right-click copy enhancement; the dismiss button handles the action.
 		<div
 			role={toast.level === "error" ? "alert" : "status"}
+			onContextMenu={(event) =>
+				openContextMenuFromEvent(
+					event,
+					[
+						{
+							type: "item",
+							id: "copy-notification",
+							label: "Copy notification",
+							onSelect: () => copyWithFeedback(toast.text, "notification", pushToast),
+						},
+					],
+					{ ariaLabel: "Notification actions" },
+				)
+			}
 			className={`pointer-events-auto flex items-start gap-2 rounded-lg border px-3 py-2 text-sm shadow-xl ${TOAST_STYLES[toast.level]}`}
 		>
 			<p className="min-w-0 flex-1 break-words">{toast.text}</p>

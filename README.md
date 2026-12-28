@@ -1,6 +1,8 @@
 # Cline Remote
 
-A self-hosted, Dockerized web application that lets you **see and control Cline sessions running on another machine** from any browser. It is built on Cline's public [`@cline/core`](https://www.npmjs.com/package/@cline/core) **Hub** runtime — no fork of Cline.
+A self-hosted web application that lets you **see and control Cline sessions running on another machine** from any browser. It is built on Cline's public [`@cline/core`](https://www.npmjs.com/package/@cline/core) **Hub** runtime.
+
+**Windows x64** users can use the [Cline Remote desktop installer](desktop/README.md) to run the website, the local relay or both without a command prompt. The tray icon, website and relay each have their own sign-in preference. For Docker and command-line setup, follow the guide below.
 
 ```
  Browser (anywhere)                Docker host (machine A)                     Cline machine (machine B)
@@ -33,7 +35,7 @@ A self-hosted, Dockerized web application that lets you **see and control Cline 
    cp .env.example .env          # PowerShell: Copy-Item .env.example .env
    ```
 
-   Edit `.env` and set `CLINE_REMOTE_ADMIN_PASSWORD` to a long random value (e.g. `openssl rand -base64 32`). This is the only password protecting the web UI.
+   Edit `.env` and set `CLINE_REMOTE_ADMIN_PASSWORD` to a long random value (e.g. `openssl rand -base64 32`). On first boot the server creates the `admin` account with this password; additional `operator`/`viewer` accounts are managed from the **Users** dialog (admin only).
 
 2. **Start the server.**
 
@@ -43,7 +45,7 @@ A self-hosted, Dockerized web application that lets you **see and control Cline 
    # {"ok":true,"version":"0.1.0","machinesOnline":0,"uptimeSec":1}
    ```
 
-3. **Open `http://localhost:8080`** in a browser and **Sign in** with the password from `.env`.
+3. **Open `http://localhost:8080`** in a browser and **Sign in** as `admin` with the password from `.env` (the username is prefilled on single-user bootstrap installs).
 
 4. **Add the machine.** In the **Machines** section of the sidebar click **+ Add** (or **Add a machine** when the list is empty), give it a name (e.g. `workstation`), click **Generate pairing token**, and copy the command shown. The token (`crp_…`) is displayed **only once** — the server stores only its SHA-256 hash.
 
@@ -67,7 +69,9 @@ A self-hosted, Dockerized web application that lets you **see and control Cline 
 
    The machine card turns **green** (online) within a few seconds. If the server is not reachable as `http://localhost:8080` from machine B, set `CLINE_REMOTE_PUBLIC_URL` in `.env` so the dialog shows the right address (see [Exposing it safely](#exposing-it-safely)).
 
-6. **Start a session.** Select the machine, click **+ New session**, pick provider/model (populated from the Cline machine's configured providers), type a prompt and send. Streamed text, reasoning, and tool cards appear live. When Cline asks to run a tool, an approval dialog opens — **Approve** or **Reject** (first decision wins; after 10 minutes a pending request expires and is treated as rejected). **Abort** stops the current turn, **Stop** ends the session, and the trash icon deletes it.
+6. **Start a session.** Select the machine, click **+ New session**, pick provider/model (populated from the Cline machine's configured providers), type a prompt and send. Streamed text, reasoning, and tool cards appear live. **Auto-approve tools** is on by default, so new sessions let Cline run tools without asking you in the browser; untick it in the composer (or change the default in **Settings**) to approve each tool instead — when an approval is requested, an approval dialog opens with **Approve** / **Reject** (first decision wins; after 10 minutes a pending request expires and is treated as rejected). **Abort** stops the current turn, **Stop** ends the session, and the trash icon deletes it.
+
+**Checkpoints (git workspaces):** for sessions whose workspace is a trusted git repository, messages with a checkpoint anchor show a **Checkpoint #N · hh:mm** marker; its menu (or the session context menu → **Checkpoints…**) offers **Compare** and **Restore** (files, task only, or files & task). A task restore forks a new session, and workspace restores require the branch to still match the checkpoint. See `plans/23-checkpoint-restore.md`.
 
 > **Note on `npx cline-remote-agent`:** the pairing dialog prints an `npx cline-remote-agent --server … --token … --workspace …` command. The `cline-remote-agent` package is currently `private` and not published to npm, so until it is published, either build it from this repo (above) or use the Docker agent image — the CLI flags are identical.
 
@@ -158,13 +162,17 @@ CLINE_REMOTE_PUBLIC_URL=https://cline.example.com
 
 ## Security model
 
-- **Single admin password.** `CLINE_REMOTE_ADMIN_PASSWORD` is required in production (the server refuses to start without it when `NODE_ENV=production`, which the Docker image sets). In dev an ephemeral password is generated and logged once. The password is compared in constant time.
-- **Rate-limited login.** Failed logins are limited per client IP (10 failures per 5 minutes); the 11th attempt gets `429` with `Retry-After` until the oldest failure leaves the window. Successful login resets the counter. Behind a reverse proxy set `CLINE_REMOTE_TRUST_PROXY=1` so the limiter sees real client IPs.
-- **Signed session cookie.** `cr_session` is `base64url(payload).HMAC-SHA256`, `HttpOnly`, `SameSite=Lax`, `Path=/`, 7-day TTL. The signing secret comes from `CLINE_REMOTE_SESSION_SECRET` or is generated on first boot and persisted in the SQLite `meta` table (so sessions survive restarts). `Secure` is set when `CLINE_REMOTE_PUBLIC_URL` is `https://…` or `CLINE_REMOTE_COOKIE_SECURE=1`.
-- **Per-machine bearer tokens.** Pairing tokens are random 256-bit values shown once and stored only as SHA-256 hashes. Rotate or revoke them from the UI; revocation disconnects the agent immediately.
-- **Approvals require an authenticated browser.** Tool calls that need approval are broadcast only to subscribed, authenticated browser sockets. First decision wins (`approval.approved` / `approval.rejected` are audited); a request with no decision expires after `CLINE_REMOTE_APPROVAL_TIMEOUT_MS` (default 10 minutes) and is sent to the agent as a rejection. If the agent disconnects, all pending approvals are cancelled and Cline's tool call is rejected; with no connected approver the agent refuses to run tools.
-- **Audit log.** SQLite records `auth.login`, `auth.login_failed`, `auth.logout`, `machine.token_created`, `machine.token_rotated`, `machine.revoked`, `machine.replaced`, `machine.disconnected`, `machine.timeout`, `approval.requested`, `approval.approved`, `approval.rejected`, `approval.expired` and `rpc.timeout`. View it per machine from the UI.
-- **No provider secrets on the server.** Provider API keys and OAuth tokens stay in `~/.cline` on the Cline machine. The server's database holds only machines (name, token hash, timestamps), the audit log, and the cookie-signing secret.
+- **Multi-user accounts & roles.** The first boot with `CLINE_REMOTE_ADMIN_PASSWORD` set creates an `admin` account with that password (scrypt hash: `N=16384, r=8, p=1`, 16-byte salt, 64-byte key). `CLINE_REMOTE_ADMIN_PASSWORD` is required in production (the server refuses to start without it when `NODE_ENV=production`, which the Docker image sets); in dev an ephemeral password is generated and logged once. After the first boot, account changes live in the SQLite `users` table, so the env var is only a bootstrap secret and the `admin` account can be renamed/password-reset from the UI.
+  - **Why:** one shared password gave every browser the same principal; accounts give each action an actor and let you hand out limited access.
+  - **Roles:** `admin` — everything (machines, users, audit, sessions, settings); `operator` — sessions, sends, approvals, workspace picker and machine settings (no pairing-token/rotate/revoke, no user management, no audit); `viewer` — read-only (can browse sessions/transcripts and see pending approvals, but sends, approval answers, mutations and machine/user/settings changes are rejected with `forbidden`).
+  - **Migration / compatibility:** on upgrade, if the `users` table is empty the existing `CLINE_REMOTE_ADMIN_PASSWORD` becomes the `admin` account, so current deployments keep working. The legacy password-only `POST /api/auth/login { password }` body is accepted for one release (deprecation warning logged) and will be removed — send `{ username, password }` instead. Existing session cookies from before the upgrade are invalidated (users sign in again).
+  - **Limitations:** sessions and machines are shared across users (no per-user visibility in v1); any operator/admin can answer an approval, first wins (same as the previous multi-browser behaviour); password resets are admin-driven (no email/self-service).
+- **Rate-limited login.** Failed logins are limited per client IP **and username** (10 failures per 5 minutes); the 11th attempt gets `429` with `Retry-After` until the oldest failure leaves the window. Successful login resets the counter. Behind a reverse proxy set `CLINE_REMOTE_TRUST_PROXY=1` so the limiter sees real client IPs.
+- **Signed session cookie.** `cr_session` is `base64url(payload).HMAC-SHA256`, `HttpOnly`, `SameSite=Lax`, `Path=/`, 7-day TTL. The signed payload carries `{ sub: userId, username, role, iat, exp }`; the user row is re-read from the database on every request and WebSocket upgrade, so disabling/deleting an account takes effect immediately (401) and role changes apply without re-login. The signing secret comes from `CLINE_REMOTE_SESSION_SECRET` or is generated on first boot and persisted in the SQLite `meta` table (so sessions survive restarts). `Secure` is set when `CLINE_REMOTE_PUBLIC_URL` is `https://…` or `CLINE_REMOTE_COOKIE_SECURE=1`.
+- **Per-machine bearer tokens.** Pairing tokens are random 256-bit values shown once and stored only as SHA-256 hashes. Rotate or revoke them from the UI (admin only); revocation disconnects the agent immediately.
+- **Approvals require an authenticated browser.** Tool calls that need approval are broadcast only to subscribed, authenticated browser sockets. First decision wins (`approval.approved` / `approval.rejected` are audited with the deciding user as actor); viewers see pending approvals read-only; a request with no decision expires after `CLINE_REMOTE_APPROVAL_TIMEOUT_MS` (default 10 minutes) and is sent to the agent as a rejection. If the agent disconnects, all pending approvals are cancelled and Cline's tool call is rejected; with no connected approver the agent refuses to run tools.
+- **Audit log.** SQLite records `auth.login`, `auth.login_failed`, `auth.logout`, `auth.forbidden`, `user.created`, `user.updated`, `user.disabled`, `user.deleted`, `machine.token_created`, `machine.token_rotated`, `machine.revoked`, `machine.replaced`, `machine.disconnected`, `machine.timeout`, `approval.requested`, `approval.approved`, `approval.rejected`, `approval.expired` and `rpc.timeout`. Every event carries `actor` (the username, or `anonymous`/`system`/`agent`). View per-machine audit from the UI; the global log is admin-only.
+- **No provider secrets on the server.** Provider API keys and OAuth tokens stay in `~/.cline` on the Cline machine. The server's database holds machines (name, token hash, timestamps), users (username, scrypt password hash, role, disabled flag), the audit log, and the cookie-signing secret. Provider credentials configured from the web are write-only: the browser never receives stored values (`providers.detail` returns field metadata plus the `configured` flag), and a key is only relayed to the machine inside the authenticated WSS/HTTPS channel when saved.
 - **Hardening.** The server sends `Content-Security-Policy` (`default-src 'self'`, no inline scripts, `frame-ancestors 'none'`), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`. Request bodies are capped at 1 MiB. The Docker image runs as the non-root `node` user (uid 1000) with only a `/data` volume.
 
 ---
@@ -282,6 +290,38 @@ entry:
 
 The agent validates the path when the session starts (absolute, existing directory) and the session's `workspaceRoot`/`cwd` become that directory. Active sessions show their recorded workspace read-only. As before, a workspace must be on Cline's shared trust list (`~/.cline/data/settings/trusted-workspaces.json`) for tools to run in it.
 
+### Worktree sessions
+
+For a new session the workspace picker also offers **New worktree from “<workspace>”…** (CLI
+`--worktree` equivalent). The agent creates a detached git worktree under
+`~/.cline/worktrees/<slug>` (from the repository at the selected workspace), runs the session
+there, and leaves the main checkout untouched. An optional name field next to the picker chip
+sets the worktree slug (default: a timestamp slug); the **×** cancels the worktree flag.
+
+The session summary shows a **worktree** badge (hover for the full path and origin workspace),
+and its context menu adds **Copy worktree path** plus **Remove worktree…** for idle, non-active
+sessions (`workspace.removeWorktree`; refuses paths outside `~/.cline/worktrees` and refuses
+worktrees with uncommitted changes unless **Force remove** is ticked). Deleting a session does
+not delete its worktree.
+
+A fresh worktree path is not automatically trusted by Cline: if the hub rejects the workspace,
+the error names the worktree path — add it to `~/.cline/data/settings/trusted-workspaces.json`.
+`git` must be on `PATH` on the agent machine.
+
+### Searching sessions
+
+The **Sessions** sidebar has a filter box above the list. Local filtering is instant and matches
+the visible row fields (title, session id, workspace folder name, provider/model, status);
+every whitespace-separated word must match. From two characters the sidebar also asks the
+selected machine's hub for ranked transcript-content hits (`sessions.search`, debounced 250 ms)
+and shows the matching snippet with `<mark>` highlights under the session title — including
+sessions older than the loaded page, which appear as minimal rows. Escape or the **×** button
+clears the filter; workspace grouping and collapsible headers keep working on the results.
+
+Content search is best effort: a hub without a session index (or an unreachable one) degrades to
+the local filter with a single **"Content search is unavailable on this hub."** toast. Search is
+scoped to the selected machine and is not persisted.
+
 ### `@` file references
 
 Type `@` in the composer to search the session workspace's files (Cline's own file index — `rg --files --hidden` with a walk fallback). Enter/Tab (or click) inserts `@path/to/file`. On send, Cline core resolves every whitespace-delimited `@path` token that matches a workspace file and attaches the file contents to the turn — the same behavior as the VS Code extension's file mentions. Paths containing whitespace are excluded from suggestions because Cline parses mentions as `@\S+`.
@@ -298,6 +338,88 @@ Type `/` at the start of the message to open the command palette:
 
 Workspace **skills** and **workflows** (`.cline/skills`, `.clinerules/skills`, `.claude/skills`, `.agents/skills`, `~/.cline/skills`; workflows in `.cline/workflows`, `.clinerules/workflows`, `~/.cline/workflows`, …) are listed in the same palette as `/skill-name` / `/workflow-name` and pass through as typed — Cline's runtime expands them.
 
+**Plugin slash commands** (contributed by plugins installed on the machine) also appear in the same palette with a `plugin` badge. Running one goes through the machine's hub (`plugins.runCommand`): a direct reply is shown as a toast, and a prompt the command wants submitted continues as the next turn. Plugin lifecycle status and reloads live in the **Plugins** tab of the Customise dialog (`plugins.list` / `plugins.reload`, no hub restart). **Installing plugins is CLI-only** (`cline plugin install <npm|git|local>`) — the web app never downloads third-party code; failed plugins are shown with their error instead of being hidden.
+
+### Providers and the Cline account
+
+**Machine menu → Providers & account** (also reachable from the **Customise** dialog) opens the provider configuration panel for that machine:
+
+- **Provider list** — name, configured badge, current model and reasoning defaults from `providers.json`. Unconfigured providers can be added from the **Add provider…** picker; configured ones show **Edit** and **Models**.
+- **Edit** — dynamic form for the provider's fields (API key, base URL, AWS region, …). Secret inputs are write-only: they show a `•••• (set)` placeholder once configured and a blank input keeps the stored value. Only changed fields are sent (`providers.saveSettings`), then the composer catalog refreshes so new models/providers appear immediately.
+- **Models** — edit the provider's model list (one id per line; `providers.updateModels`). **Load recommended** fetches the Cline recommended-models feed (`providers.recommended`) and lets you add individual models or all of them. The new list appears in the composer picker after saving.
+- **Cline account** — read-only status from `account.current`: signed-in email, active organization, or “Not signed in”. Sign-in and OAuth provider flows (Cline account, Claude Code, Codex) stay CLI-side: run `cline auth` on the machine and refresh the account section.
+
+Credentials stay in `~/.cline/data/settings/providers.json` on the Cline machine. The relay server never stores them, and the browser never receives stored secret values: keys are write-only and only travel to the machine inside the authenticated WSS/HTTPS channel (the same trust model as tool approvals). Every secret field is omitted from `providers.detail`; only metadata plus the provider's `configured` flag cross the wire.
+
+### Context usage and compaction
+
+The composer footer shows a slim **context meter** (`12.4k / 200k · 6 %`) for the active session:
+
+- it uses the input-token count reported by the runtime's last provider request (`usage.updated`)
+  and the session model's input budget (from the provider model list: explicit `maxInputTokens`,
+  else 90 % of the context window, mirroring Cline core's `resolveEffectiveMaxInputTokens`);
+- when the provider catalog has no context window, the meter falls back to a 128k budget and
+  labels itself `estimated`;
+- colors: neutral below 70 %, amber at 70 %+, red at 90 %+; the tooltip lists tokens, budget,
+  aggregate cache tokens and the session's aggregate cost (including subagents/teammates);
+- the meter refreshes when a session is opened and after each completed turn
+  (`sessions.context`), and is hidden until a request reports usage.
+
+The composer's **Compaction** select (in the session options) chooses **Off / Basic / Agentic**
+for the session. The value is persisted in session metadata (`sessions.setCompaction`) and
+applied on the next message by rebuilding the session runtime with the new `config.compaction` —
+the same one-time rebuild cost as switching Act/Plan mode or flipping auto-approve. New sessions
+use the **Compaction** default from **Settings** (Agentic unless changed). Auto-compaction is
+driven by Cline core's 90 % budget trigger; when core compacts the transcript, the chat shows a
+**Context compacted — N messages summarized** divider (hydrated sessions show the persisted
+compaction summary as the same divider).
+
+There is **no manual `/compact` command yet**: `@cline/core@0.2.3` exposes the compaction
+configuration and the compaction state sidecar (`session.compaction.get/update`) but no manual
+trigger that a hub client can invoke, so `/compact` is deferred (auto-compaction still applies
+per the selected strategy).
+
+### Settings
+
+The **Settings** button in the header opens the app's settings pane (saved per device in `localStorage`):
+
+- **Defaults** — what new sessions start with: **Auto-approve tools** (on by default; tools run
+  without browser approval), **Allow subagents** (off by default), **Enable agent teams**
+  (experimental, off by default and unavailable while auto-approve is on), **Default mode**
+  (Act/Plan) and **Compaction** (Off/Basic/Agentic). Every session can still override these in
+  the composer.
+- **Composer** — **Send with Enter** (desktop): Enter sends and Shift+Enter adds a newline; turn
+  it off to require Ctrl/⌘+Enter instead.
+- **Notifications** — device Web Push and "notify when a turn finishes" controls (operator+).
+- **Reset to defaults** restores the built-in defaults.
+
+The **Notifications** button in the header opens the same pane on its **Notifications** tab.
+
+### Context menus (right-click)
+
+Most surfaces have a right-click menu (and a `⋯` trigger or keyboard path, so nothing depends on a mouse):
+
+| Surface                                 | Options                                                                                                                                                                                                                                                       |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Session row                             | **Rename…**, **Abort turn**, **Stop session**, **Take over in Hub** (mirrored non-web sessions), **Copy session ID**, **Copy workspace path**, **Delete session** (arms the inline confirm). Running/offline actions are disabled with the reason as tooltip. |
+| Workspace group header                  | **New session in this workspace** (pre-selects the workspace in the composer), **Collapse/Expand group**, **Copy workspace path**                                                                                                                             |
+| Machine card                            | **Customise**, **MCP servers**, **Providers & account**, **Chat connectors**, **Schedules**, **Rotate token**, **View audit**, **Copy machine ID**, **Revoke** — the same menu as the card's `⋯` button                                                       |
+| Tool call card                          | **Copy input**, **Copy output** (pretty JSON), **Copy error** — for the fields the call has                                                                                                                                                                   |
+| Messages                                | Assistant: **Copy message**, **Copy thinking** · user: **Copy text** · error: **Copy error** · thinking block: **Copy thinking**                                                                                                                              |
+| Transcript background                   | **Copy conversation as Markdown**, **Jump to latest** (when scrolled up)                                                                                                                                                                                      |
+| Notifications, folder picker, audit log | **Copy notification**, **Copy folder path**, **Copy audit entry**                                                                                                                                                                                             |
+
+Rules that apply everywhere:
+
+- The **browser's native menu is kept** on editable fields, links, and whenever text is selected, so
+  cut/copy/paste and "copy selection" behave as usual.
+- **Touch and keyboard:** session rows and machine cards have a `⋯` button that opens the same menu
+  (touch targets are enlarged); on a desktop keyboard the `Context Menu` key or `Shift+F10` opens
+  the menu anchored to the focused row/card. Menus are dismissed with Escape, an outside click, or
+  scrolling, and focus returns to the trigger.
+- Menus clamp to the viewport (flipping above the pointer near the bottom edge) and support
+  ArrowUp/Down/Home/End.
+
 ---
 
 ## Environment reference
@@ -306,7 +428,7 @@ Kept in sync with `apps/server/src/config.ts` and `.env.example`. `docker-compos
 
 | Variable                                         | Default                                         | Used by                | Notes                                                                                                                                                                                                   |
 | ------------------------------------------------ | ----------------------------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `CLINE_REMOTE_ADMIN_PASSWORD`                    | — (required in prod; generated + logged in dev) | server                 | Web UI login password. _(compose, required)_                                                                                                                                                            |
+| `CLINE_REMOTE_ADMIN_PASSWORD`                    | — (required in prod; generated + logged in dev) | server                 | Bootstrap secret: on first boot creates the `admin` account (scrypt). Further accounts are managed in the UI. _(compose, required)_                                                                     |
 | `CLINE_REMOTE_SESSION_SECRET`                    | auto, persisted in the `meta` table             | server                 | Signs the `cr_session` cookie. _(compose)_                                                                                                                                                              |
 | `CLINE_REMOTE_DATA_DIR`                          | `/data` (image) / `./data` (dev)                | server                 | SQLite database + persisted secret. In compose the container always uses `/data` (the named volume).                                                                                                    |
 | `PORT` / `HOST`                                  | `8080` / `0.0.0.0`                              | server                 | Listen address; the image sets both.                                                                                                                                                                    |
@@ -329,18 +451,21 @@ Kept in sync with `apps/server/src/config.ts` and `.env.example`. `docker-compos
 
 Data flow: **Cline Hub → agent → relay server → browser**, and commands/approvals in reverse.
 
-| Endpoint                                                                                                                                                  | Auth                          | Purpose                                                                                                                                               |
-| --------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /` (+ static assets)                                                                                                                                 | none                          | React SPA (built by Vite, served by `@fastify/static`)                                                                                                |
-| `GET /healthz`                                                                                                                                            | none                          | `{"ok":true,"version":"…","machinesOnline":N,"uptimeSec":N}`                                                                                          |
-| `POST /api/auth/login`, `/api/auth/logout`, `GET /api/auth/me`                                                                                            | password / cookie             | Session management (`cr_session` cookie)                                                                                                              |
-| `GET /api/machines`, `POST /api/machines/pairing-token`, `POST /api/machines/:id/rotate-token`, `DELETE /api/machines/:id`, `GET /api/machines/:id/audit` | cookie                        | Machine pairing + audit                                                                                                                               |
-| `WS /ws/agent`                                                                                                                                            | `Authorization: Bearer crp_…` | Agent channel: `hello`/`welcome`, heartbeat, `rpc`/`rpc.reply`, `session.event` (per-session `seq`), approvals, `bye`                                 |
-| `WS /ws/browser`                                                                                                                                          | cookie                        | Browser channel: `welcome`, `machines`, `subscribe`/`unsubscribe` (with `since`), `command`/`reply`, `session.event`, `approval.*`, `notify`, `error` |
+| Endpoint                                                                                                                             | Auth                          | Purpose                                                                                                                                               |
+| ------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /` (+ static assets)                                                                                                            | none                          | React SPA (built by Vite, served by `@fastify/static`)                                                                                                |
+| `GET /healthz`                                                                                                                       | none                          | `{"ok":true,"version":"…","machinesOnline":N,"uptimeSec":N}`                                                                                          |
+| `POST /api/auth/login`, `/api/auth/logout`, `GET /api/auth/me`, `GET /api/auth/mode`                                                 | password / cookie / none      | Session management (`cr_session` cookie); `mode` reports single-user bootstrap so the login form can prefill `admin`                                  |
+| `GET /api/users`, `POST /api/users`, `PATCH /api/users/:id`, `DELETE /api/users/:id`, `GET /api/audit`                               | cookie, **admin only**        | Account management (last-admin protections) and the global audit log                                                                                  |
+| `GET /api/machines`                                                                                                                  | cookie (any role)             | Machine list                                                                                                                                          |
+| `POST /api/machines/pairing-token`, `POST /api/machines/:id/rotate-token`, `DELETE /api/machines/:id`, `GET /api/machines/:id/audit` | cookie, **admin only**        | Machine pairing + per-machine audit                                                                                                                   |
+| `GET /api/push/key`, `GET /api/push/status` / `POST /api/push/subscribe`, `/api/push/unsubscribe`                                    | cookie (any role / operator+) | Web Push subscription (device settings are operator+ only)                                                                                            |
+| `WS /ws/agent`                                                                                                                       | `Authorization: Bearer crp_…` | Agent channel: `hello`/`welcome`, heartbeat, `rpc`/`rpc.reply`, `session.event` (per-session `seq`), approvals, `bye`                                 |
+| `WS /ws/browser`                                                                                                                     | cookie                        | Browser channel: `welcome`, `machines`, `subscribe`/`unsubscribe` (with `since`), `command`/`reply`, `session.event`, `approval.*`, `notify`, `error` |
 
 - **Wire protocol version:** `PROTOCOL_VERSION = "1"` on both handshakes; mismatches are rejected (`protocol_mismatch`, close `4400`).
 - **Normalized chat events** (one UI vocabulary): `assistant.delta`, `reasoning.delta`, `tool.started`, `tool.updated`, `tool.completed`, `media`, `notice`, `turn.done`, `turn.error`, `session.status`, `session.ended`, `message.upsert`.
-- **RPC registry** (allow-listed, zod-validated): `hub.status`, `sessions.list|get|messages|create|send|takeOver|abort|stop|delete|updateMetadata`, `providers.catalog|models`, `approvals.pending`. `sessions.send` is a dispatch — completion arrives as `turn.done`. `sessions.send` accepts optional `providerId`/`modelId`/`reasonLevel` overrides applied to the session before the turn runs. `sessions.takeOver` adopts a session another client drives into the Hub without sending a prompt (refused while that client is mid-turn).
+- **RPC registry** (allow-listed, zod-validated): `hub.status`, `sessions.list|get|search|messages|create|send|takeOver|abort|stop|delete|updateMetadata`, `providers.catalog|models|detail|saveSettings|add|updateModels|recommended`, `account.current`, `approvals.pending`. `sessions.send` is a dispatch — completion arrives as `turn.done`. `sessions.send` accepts optional `providerId`/`modelId`/`reasonLevel` overrides applied to the session before the turn runs. `sessions.takeOver` adopts a session another client drives into the Hub without sending a prompt (refused while that client is mid-turn). `sessions.search` asks the hub's session index for ranked transcript-content hits and degrades to `rpc_failed` ("Session search unavailable on this hub.") when the hub has no index. `providers.detail` never returns secret values (API keys are write-only through `providers.saveSettings`); `account.current` strips tokens and reports email/organization only.
 - **Reconnect/replay:** the server buffers session events per session; a browser re-subscribing with `since: <lastSeq>` receives the missed events; multiple browsers can watch the same session simultaneously. `seq` on `session.event` is assigned by the server (monotonic per session for its process lifetime — restarting the agent never interrupts live streaming), and `welcome` carries the server `epoch` so clients reset their replay cursors after a server restart.
 
 See [`implementation_plan.md`](./implementation_plan.md) for the master design and [`plans/`](./plans) for the per-step implementation plans.
@@ -366,7 +491,7 @@ Cline only runs tools in folders on its shared trust list (`~/.cline/data/settin
 The agent probes the hub every 15 s and reports health changes (`status` frames); the banner clears automatically when the hub answers again. If the hub died (e.g. `cline hub stop`), start it again (`cline hub ensure`) or re-run the agent, which re-attaches or respawns it.
 
 **The composer shows "cline auth" / the provider list is empty.**
-No provider is configured in the Cline data dir used by the hub. Run `cline auth` on the Cline machine (or configure Cline desktop/CLI), then restart the agent.
+No provider is configured in the Cline data dir used by the hub. Open the machine menu → **Providers & account** to add an API-key provider from the browser (or run `cline auth` on the Cline machine for OAuth providers, then restart the agent).
 
 **`EADDRINUSE` / port already in use.**
 Another process is using 8080. Change the host side of the port mapping in `docker-compose.yml` (`"8081:8080"`) — inside the container `PORT` stays 8080 — or set `PORT` when running the server directly.
@@ -409,10 +534,13 @@ The containers run as uid 1000 (`node`). For the server, the named volume inheri
 
 - **VS Code extension (`claude-dev`) sessions are mirrored live, and taken over on demand.** The extension runs its own in-process controller (it never publishes Hub events), so the agent watches the shared Cline store (`fs.watch` on the sessions dir with a ~150 ms debounce, 1.5 s polling as fallback) and synthesizes `session.status`/`message.upsert` events — cards appear as the extension persists them, and the composer shows the session's recorded provider/model and configured reasoning (from `globalState.json`/`providers.json`). The extension persists each assistant message atomically when a model round-trip finishes, so **mirrored thinking blocks appear per round-trip** (with a "Cline is thinking…" indicator in between) rather than token-by-token. **Take over in Hub** (or sending a prompt) adopts the session into the Hub (seeded from its persisted transcript) so turns, approvals, abort/stop, provider/model/reasoning switches and **token-level reasoning streaming** then run through the Hub — while the extension is still open, both processes can write the same session, so prefer one driver at a time. Token-level thinking from turns VS Code itself runs would need a companion extension bridge (roadmap).
 - **Sessions created in a terminal keep prompting for approvals in that terminal.** The Hub routes approval requests to the client that owns the session. Sessions created from the web UI are owned by the agent, so their approvals arrive in the browser. The Hub daemon is shared with your CLI history, so terminal-created sessions appear in the session list.
+- **Compaction settings are per-session and there is no manual `/compact` yet.** The composer's **Compaction** select (Off / Basic / Agentic) persists `metadata.compaction` and rebuilds the session runtime before the next turn. Manual compaction is deferred because `@cline/core@0.2.3` has no hub-callable manual trigger; auto-compaction follows the selected strategy (Off disables it). When the model metadata reports no context window, the context meter falls back to a 128k budget and shows `estimated`.
+- **Auto-approve tools is per-session and applies from the next message.** The composer checkbox starts checked for new sessions (the default can be changed in **Settings**), so tools run without browser approval unless you untick it. Flipping it mid-session rebuilds the session runtime under the same session id (seeded from the live transcript) once before the turn — the same one-time rebuild cost as switching Act/Plan mode. Sessions adopted from another client (e.g. the VS Code extension) keep their recorded policy and require browser approval when no policy is recorded. **Allow subagents** is off by default for new sessions (opt in per session or in **Settings**); agent teams stay off unless enabled and are unavailable while auto-approve is on.
 - **Custom workspaces and the folder picker are exposed to the logged-in admin.** Custom paths are validated as absolute existing directories, but any readable directory on the agent machine can be chosen; the folder picker lists directory names (never file names or contents) on that machine. Both are part of the same trust domain as running the agent itself — keep the web UI password strong.
 - **`/deep-planning` persists the expanded planning preamble** in the session transcript, so after a reload the user message shows the preamble instead of the typed `/deep-planning` token. `@` mentions cannot resolve paths containing spaces (Cline's mention parser matches `@\S+`).
-- **Single admin user.** One password, no accounts, roles, or per-user permissions.
-- **Deferred features:** provider settings editing/OAuth from the web, MCP server management, schedules/cron, chat connectors, checkpoints/diffs UI, file browser, push notifications.
+- **Session search is best effort and per machine.** The sidebar filters loaded sessions locally right away; transcript-content hits come from the selected machine's hub index (`sessions.search`). Older hubs without an index fall back to the local filter with a single toast, and cross-machine search is not attempted (the machine selector is the scope). Sessions outside the loaded page found by content appear as minimal rows.
+- **Multi-user accounts are shared-scope in v1.** Roles (`admin`/`operator`/`viewer`) gate capabilities, but sessions and machines are visible to every signed-in user; there is no per-user machine visibility or ownership. Password resets are admin-driven (no email/self-service). The legacy password-only login body is supported for one release and then removed.
+- **Deferred features:** provider settings editing/OAuth from the web, MCP server management, schedules/cron, chat connectors, file browser, push notifications.
 - **`cline-remote-agent` is not published to npm yet** (the package is `private`); build it from this repo or use the Docker `agent` target.
 - **Hub daemon spawned from the npm package.** `@cline/core@0.2.3`'s built-in detached-hub spawner points at a `dist/entry.js` that is not in the published tarball, so the agent spawns `@cline/core/hub/daemon-entry` itself (up to 45 s wait on cold start). The daemon is shared with your CLI/desktop and is **not** stopped when the agent exits.
 - **SQLite via built-in `node:sqlite`** (Node ≥ 22). If that causes trouble, `apps/server/src/db/database.ts` can be swapped to `better-sqlite3` without changing the repository interfaces.

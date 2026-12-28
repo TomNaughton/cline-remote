@@ -1,6 +1,9 @@
 import type { ToolEventView } from "@cline-remote/protocol";
 import { useState } from "react";
+import { copyWithFeedback } from "../lib/clipboard";
+import { type ContextMenuItem, openContextMenuFromEvent } from "../lib/context-menu";
 import { prettyJson } from "../lib/format";
+import { useAppStore } from "../lib/store";
 import { describeToolCall } from "../lib/tool-summary";
 
 const MAX_JSON_BYTES = 20_000;
@@ -101,13 +104,50 @@ function JsonBlock({ label, value }: { label: string; value: unknown }) {
  */
 export function ToolCallCard({ tool }: { tool: ToolEventView }) {
 	const [open, setOpen] = useState(false);
+	const pushToast = useAppStore((state) => state.actions.pushToast);
 	const badge = STATE_BADGE[tool.state];
 	const description = describeToolCall(tool);
 	const hasDetails =
 		tool.input !== undefined || tool.output !== undefined || tool.error !== undefined;
+	const menuItems = (): ContextMenuItem[] => {
+		const items: ContextMenuItem[] = [];
+		if (tool.input !== undefined) {
+			items.push({
+				type: "item",
+				id: "copy-input",
+				label: "Copy input",
+				onSelect: () => copyWithFeedback(prettyJson(tool.input), "tool input", pushToast),
+			});
+		}
+		if (tool.output !== undefined) {
+			items.push({
+				type: "item",
+				id: "copy-output",
+				label: "Copy output",
+				onSelect: () => copyWithFeedback(prettyJson(tool.output), "tool output", pushToast),
+			});
+		}
+		if (tool.error !== undefined) {
+			items.push({
+				type: "item",
+				id: "copy-error",
+				label: "Copy error",
+				onSelect: () => copyWithFeedback(tool.error ?? "", "tool error", pushToast),
+			});
+		}
+		return items;
+	};
 
 	return (
-		<div className="mb-2 overflow-hidden rounded-lg border border-slate-800 bg-slate-900/70">
+		// biome-ignore lint/a11y/noStaticElementInteractions: right-click enhancement; text selection uses the native menu.
+		<div
+			className="mb-2 overflow-hidden rounded-lg border border-slate-800 bg-slate-900/70"
+			onContextMenu={(event) =>
+				openContextMenuFromEvent(event, menuItems(), {
+					ariaLabel: `Tool call ${tool.name} actions`,
+				})
+			}
+		>
 			<button
 				type="button"
 				onClick={() => setOpen((value) => !value)}

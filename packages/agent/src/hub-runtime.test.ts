@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CoreSessionEvent, ToolApprovalRequest, ToolApprovalResult } from "@cline/core";
@@ -7,6 +8,7 @@ import {
 	ClineHubRuntime,
 	type ClineHubRuntimeOptions,
 	HubUnavailableError,
+	mapSessionRecordToSummary,
 } from "./hub-runtime.js";
 import { createAgentLogger } from "./logger.js";
 import { makeApprovalRequest, plainTextHistory } from "./test/fixtures.js";
@@ -35,6 +37,21 @@ const coreMock = vi.hoisted(() => {
 		connect: ReturnType<typeof vi.fn>;
 		close: ReturnType<typeof vi.fn>;
 		subscribeUI: ReturnType<typeof vi.fn>;
+	}> = [];
+	const nodeHubCommand = vi.fn(
+		async (
+			..._args: unknown[]
+		): Promise<{
+			version: string;
+			ok: boolean;
+			payload?: { hits?: unknown[]; sessionId?: unknown; plugins?: unknown[] };
+		}> => ({ version: "v1", ok: true, payload: { hits: [] } }),
+	);
+	const nodeHubClients: Array<{
+		options: unknown;
+		connect: ReturnType<typeof vi.fn>;
+		close: ReturnType<typeof vi.fn>;
+		command: ReturnType<typeof vi.fn>;
 	}> = [];
 	const providerSettings: Array<{
 		options: unknown;
@@ -83,6 +100,8 @@ const coreMock = vi.hoisted(() => {
 			runtimeCommands = commands;
 		},
 		uiClients,
+		nodeHubCommand,
+		nodeHubClients,
 		providerSettings,
 		getLastUsedProviderSettings: () => lastUsedProviderSettings,
 		setLastUsedProviderSettings: (value: { provider: string; model?: string } | undefined) => {
@@ -113,6 +132,16 @@ vi.mock("@cline/core", () => {
 			coreMock.uiClients.push(this);
 		}
 	}
+	class NodeHubClient {
+		options: unknown;
+		connect = vi.fn(async () => undefined);
+		close = vi.fn();
+		command = vi.fn((...args: unknown[]) => coreMock.nodeHubCommand(...args));
+		constructor(options: unknown) {
+			this.options = options;
+			coreMock.nodeHubClients.push(this);
+		}
+	}
 	class ProviderSettingsManager {
 		options: unknown;
 		getLastUsedProviderSettings = vi.fn(() => coreMock.getLastUsedProviderSettings());
@@ -123,11 +152,56 @@ vi.mock("@cline/core", () => {
 			coreMock.providerSettings.push(this);
 		}
 	}
+	const callMcp = async (
+		client: { command: (...args: unknown[]) => Promise<unknown> },
+		command: string,
+		payload: Record<string, unknown>,
+	): Promise<unknown> => {
+		const reply = (await client.command(command, payload)) as {
+			ok: boolean;
+			payload?: unknown;
+			error?: { message?: string };
+		};
+		if (!reply.ok) throw new Error(reply.error?.message ?? `Hub command failed: ${command}`);
+		return reply.payload;
+	};
+	const createHubMcpApi = (client: { command: (...args: unknown[]) => Promise<unknown> }) => ({
+		list: () => callMcp(client, "mcp.servers.list", {}),
+		upsert: (input: Record<string, unknown>) => callMcp(client, "mcp.servers.upsert", input),
+		setDisabled: (name: string, disabled: boolean) =>
+			callMcp(client, "mcp.servers.set_disabled", { name, disabled }),
+		delete: (name: string) => callMcp(client, "mcp.servers.delete", { name }),
+		ensureSettings: () => callMcp(client, "mcp.settings.ensure", {}),
+		inspect: (name: string) => callMcp(client, "mcp.servers.inspect", { name }),
+		install: (args: string[]) => callMcp(client, "mcp.servers.install", { args }),
+	});
 	return {
 		ClineCore: { create: coreMock.clineCoreCreate },
 		CORE_BUILD_VERSION: "0.2.3-test",
+		createForkSessionMetadata: (input: {
+			metadata?: Record<string, unknown> | null;
+			forkedFromSessionId: string;
+			forkedAt: string;
+			source: string;
+			beforeRunCount?: number;
+		}) => {
+			const { metadata, forkedFromSessionId, forkedAt, source, beforeRunCount } = input;
+			const { checkpoint, ...rest } = metadata ?? {};
+			return {
+				...rest,
+				fork: {
+					forkedFromSessionId,
+					forkedAt,
+					source,
+					...(beforeRunCount !== undefined ? { beforeRunCount } : {}),
+					...(checkpoint !== undefined ? { checkpoints: checkpoint } : {}),
+				},
+			};
+		},
 		HubUIClient,
+		NodeHubClient,
 		ProviderSettingsManager,
+		createHubMcpApi,
 		ensureDetachedHubServer: coreMock.ensureDetachedHubServer,
 		probeHubServer: coreMock.probeHubServer,
 		readHubDiscovery: coreMock.readHubDiscovery,
@@ -139,6 +213,65 @@ vi.mock("@cline/core", () => {
 		normalizeHubWebSocketUrl: coreMock.normalizeHubWebSocketUrl,
 		getFileIndex: coreMock.getFileIndex,
 		createUserInstructionConfigService: coreMock.createUserInstructionConfigService,
+		getLocalModelsStatus: vi.fn(async (runtime?: string) => ({
+			runtime: runtime ?? "ollama",
+			hardware: {
+				platform: "linux",
+				arch: "x64",
+				cpuModel: "Test CPU",
+				cpuCores: 8,
+				totalMemoryGb: 32,
+				unifiedMemory: false,
+				gpus: [],
+			},
+			runtimes: {
+				ollama: { reachable: true, installed: true },
+				lmstudio: { reachable: false, installed: false },
+			},
+			baseUrl: "http://localhost:11434",
+			reachable: true,
+			installed: [],
+			running: [],
+			activePulls: [],
+		})),
+		startLocalModelPull: vi.fn((runtime: string, model: string) => ({
+			runtime,
+			model,
+			status: "starting",
+			completed: 0,
+			total: 0,
+		})),
+		cancelLocalModelPull: vi.fn(),
+		LOCAL_RUNTIME_BACKENDS: {
+			ollama: {
+				readSettings: () => ({ baseUrl: "http://localhost:11434" }),
+				isLocal: () => true,
+				isReachable: async () => true,
+				isInstalled: async () => true,
+				start: async () => true,
+				readModels: async () => ({ installed: [], running: [] }),
+				modelDirs: async () => [],
+				pull: async () => undefined,
+				load: async () => undefined,
+				unload: async () => undefined,
+				delete: async () => undefined,
+				show: async () => ({}) as never,
+			},
+			lmstudio: {
+				readSettings: () => ({ baseUrl: "http://localhost:1234/v1" }),
+				isLocal: () => true,
+				isReachable: async () => false,
+				isInstalled: async () => false,
+				start: async () => false,
+				readModels: async () => ({ installed: [], running: [] }),
+				modelDirs: async () => [],
+				pull: async () => undefined,
+				load: async () => undefined,
+				unload: async () => undefined,
+				delete: async () => undefined,
+				show: async () => ({}) as never,
+			},
+		},
 	};
 });
 const silentLogger = createAgentLogger("error", () => {});
@@ -151,6 +284,15 @@ function makeLauncher(builtIn: boolean, spawnImpl?: () => Promise<void>) {
 	};
 }
 
+const EMPTY_SETTINGS_SNAPSHOT = {
+	workflows: [],
+	rules: [],
+	plugins: [],
+	skills: [],
+	tools: [],
+	mcp: [],
+};
+
 function createFakeCline() {
 	const listeners = new Set<(event: CoreSessionEvent) => void>();
 	return {
@@ -161,7 +303,11 @@ function createFakeCline() {
 				listeners.delete(listener);
 			};
 		}),
-		start: vi.fn(async (_input: unknown) => ({ sessionId: "sess-1" })),
+		start: vi.fn(
+			async (_input: unknown): Promise<{ sessionId: string; pluginIssues?: unknown[] }> => ({
+				sessionId: "sess-1",
+			}),
+		),
 		send: vi.fn(async (_input: unknown) => undefined),
 		updateSessionConnection: vi.fn(async (_sessionId: string, _updates: unknown) => undefined),
 		abort: vi.fn(async (_sessionId: string) => undefined),
@@ -174,6 +320,69 @@ function createFakeCline() {
 		listHistory: vi.fn(async (_options?: unknown): Promise<Record<string, unknown>[]> => []),
 		readMessages: vi.fn(async (_sessionId: string): Promise<unknown[]> => []),
 		readLiveMessages: vi.fn(async (_sessionId: string): Promise<unknown[]> => []),
+		getAccumulatedUsage: vi.fn(async (_sessionId: string): Promise<unknown> => undefined),
+		readSessionCompactionState: vi.fn(async (_sessionId: string): Promise<unknown> => undefined),
+		compareCheckpoint: vi.fn(
+			async (_input: unknown): Promise<unknown> => ({
+				checkpoint: { ref: "abc123", createdAt: 1_700_000_000_000, runCount: 1, kind: "stash" },
+				cwd: "/repo",
+				diffs: [],
+			}),
+		),
+		restore: vi.fn(
+			async (_input: unknown): Promise<unknown> => ({
+				checkpoint: { ref: "abc123", createdAt: 1_700_000_000_000, runCount: 1, kind: "stash" },
+			}),
+		),
+		settings: {
+			list: vi.fn(
+				async (_input?: unknown): Promise<Record<string, unknown>> => EMPTY_SETTINGS_SNAPSHOT,
+			),
+			toggle: vi.fn(
+				async (
+					_input: unknown,
+				): Promise<{ snapshot: Record<string, unknown>; changedTypes: string[] }> => ({
+					snapshot: EMPTY_SETTINGS_SNAPSHOT,
+					changedTypes: [],
+				}),
+			),
+		},
+		pluginCommands: {
+			list: vi.fn(
+				async (
+					_target: unknown,
+				): Promise<{
+					status: "ready" | "error";
+					commands: Array<{ name: string; description?: string }>;
+					error?: string;
+				}> => ({ status: "ready", commands: [] }),
+			),
+			run: vi.fn(
+				async (_input: unknown): Promise<{ reply?: string; submitPrompt?: string } | undefined> =>
+					undefined,
+			),
+		},
+		pendingPrompts: {
+			list: vi.fn(async (_input: { sessionId: string }): Promise<unknown[]> => []),
+			steerFirst: vi.fn(
+				async (input: { sessionId: string }): Promise<unknown> => ({
+					sessionId: input.sessionId,
+					prompts: [],
+				}),
+			),
+			update: vi.fn(
+				async (input: { sessionId: string }): Promise<unknown> => ({
+					sessionId: input.sessionId,
+					prompts: [],
+				}),
+			),
+			delete: vi.fn(
+				async (input: { sessionId: string }): Promise<unknown> => ({
+					sessionId: input.sessionId,
+					prompts: [],
+				}),
+			),
+		},
 		dispose: vi.fn(async () => undefined),
 		emit: (event: CoreSessionEvent): void => {
 			for (const listener of listeners) listener(event);
@@ -214,6 +423,13 @@ async function createRuntimeHarness(
 interface CoreCreateOptions {
 	capabilities: {
 		requestToolApproval: (request: ToolApprovalRequest) => Promise<ToolApprovalResult>;
+		toolExecutors: {
+			askQuestion: (
+				question: string,
+				options: string[],
+				context: { sessionId?: string },
+			) => Promise<string>;
+		};
 	};
 	clientName: string;
 	backendMode: string;
@@ -239,6 +455,7 @@ describe("ClineHubRuntime", () => {
 		vi.clearAllMocks();
 		coreMock.probeHubServer.mockReset();
 		coreMock.uiClients.length = 0;
+		coreMock.nodeHubClients.length = 0;
 		coreMock.providerSettings.length = 0;
 		coreMock.setLastUsedProviderSettings(undefined);
 		coreMock.setProviderConfig(undefined);
@@ -345,6 +562,38 @@ describe("ClineHubRuntime", () => {
 		});
 	});
 
+	it("wires the ask_question tool executor to the question handler (blank fallback)", async () => {
+		await createRuntimeHarness();
+		const { toolExecutors } = createOptionsOf(coreMock.clineCoreCreate).capabilities;
+
+		await expect(
+			toolExecutors.askQuestion("Which?", ["a", "b"], { sessionId: "s1" }),
+		).resolves.toBe("");
+
+		const runtime2 = (await createRuntimeHarness()).runtime;
+		const handler = vi.fn(
+			async (req: { sessionId: string; question: string; options: string[] }) =>
+				req.options[0] ?? "",
+		);
+		runtime2.setQuestionHandler(handler);
+		const { toolExecutors: executors2 } = createOptionsOf(coreMock.clineCoreCreate).capabilities;
+		await expect(executors2.askQuestion("Which?", ["a", "b"], { sessionId: "s1" })).resolves.toBe(
+			"a",
+		);
+		expect(handler).toHaveBeenCalledWith({
+			sessionId: "s1",
+			question: "Which?",
+			options: ["a", "b"],
+		});
+
+		runtime2.setQuestionHandler(async () => {
+			throw new Error("boom");
+		});
+		await expect(executors2.askQuestion("Which?", ["a", "b"], { sessionId: "s1" })).resolves.toBe(
+			"",
+		);
+	});
+
 	it("normalizes core session events for subscribers and drops teammate payloads", async () => {
 		const { runtime, fakeCline } = await createRuntimeHarness();
 		const received: Array<{ sessionId: string; event: unknown }> = [];
@@ -386,6 +635,111 @@ describe("ClineHubRuntime", () => {
 			payload: { sessionId: "s1", stream: "agent", chunk: "after", ts: 3 },
 		});
 		expect(received).toHaveLength(4);
+	});
+
+	it("normalizes team progress and teammate tool identity for subscribers", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness();
+		const received: Array<{ sessionId: string; event: unknown }> = [];
+		runtime.subscribe((event) => received.push(event));
+
+		fakeCline.emit({
+			type: "team_progress",
+			payload: {
+				sessionId: "s1",
+				teamName: "cline-remote",
+				lifecycle: {
+					teamName: "cline-remote",
+					sessionId: "s1",
+					eventType: "task_started",
+					ts: "t",
+				},
+				summary: {
+					teamName: "cline-remote",
+					updatedAt: "t",
+					members: {
+						total: 2,
+						byStatus: { idle: 1, running: 1, stopped: 0 },
+						leadCount: 1,
+						teammateCount: 1,
+					},
+					tasks: {
+						total: 3,
+						byStatus: { pending: 2, in_progress: 1, blocked: 0, completed: 0 },
+						blockedTaskIds: [],
+						readyTaskIds: [],
+						completionPct: 0,
+					},
+				},
+			},
+		} as unknown as CoreSessionEvent);
+		fakeCline.emit({
+			type: "agent_event",
+			payload: {
+				sessionId: "s1",
+				event: {
+					type: "content_start",
+					contentType: "tool",
+					toolCallId: "call_sub",
+					toolName: "read_file",
+					input: { path: "a.ts" },
+				},
+				teamRole: "teammate",
+				teamAgentId: "researcher",
+			},
+		});
+		fakeCline.emit({
+			type: "agent_event",
+			payload: {
+				sessionId: "s1",
+				event: { type: "content_start", contentType: "text", text: "teammate chatter" },
+				teamRole: "teammate",
+				teamAgentId: "researcher",
+			},
+		});
+
+		expect(received).toEqual([
+			{
+				sessionId: "s1",
+				event: {
+					type: "team.progress",
+					teamName: "cline-remote",
+					lifecycle: {
+						teamName: "cline-remote",
+						sessionId: "s1",
+						eventType: "task_started",
+						ts: "t",
+					},
+					summary: {
+						teamName: "cline-remote",
+						updatedAt: "t",
+						members: {
+							total: 2,
+							byStatus: { idle: 1, running: 1, stopped: 0 },
+							leadCount: 1,
+							teammateCount: 1,
+						},
+						tasks: {
+							total: 3,
+							byStatus: { pending: 2, in_progress: 1, blocked: 0, completed: 0 },
+							blockedTaskIds: [],
+							readyTaskIds: [],
+							completionPct: 0,
+						},
+					},
+				},
+			},
+			{
+				sessionId: "s1",
+				event: {
+					type: "tool.started",
+					toolCallId: "call_sub",
+					toolName: "read_file",
+					input: { path: "a.ts" },
+					agentId: "researcher",
+					teamRole: "teammate",
+				},
+			},
+		]);
 	});
 
 	it("emits hub UI notifications with a session id as notice events", async () => {
@@ -449,7 +803,7 @@ describe("ClineHubRuntime", () => {
 			reasoningEffort: "high",
 			maxIterations: 7,
 			enableTools: true,
-			enableSpawnAgent: true,
+			enableSpawnAgent: false,
 			enableAgentTeams: false,
 			teamName: "cline-remote",
 			checkpoint: { enabled: true },
@@ -460,6 +814,31 @@ describe("ClineHubRuntime", () => {
 				sessionId: "sess-1",
 				prompt: "fix it",
 				mode: "act",
+			}),
+		);
+	});
+
+	it("forwards userImages on the start input and the first turn of a new session", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness();
+		const notify = vi.fn();
+		const image = "data:image/png;base64,AAAA";
+		await runtime.startSession(
+			{
+				prompt: "look at this",
+				mode: "act",
+				providerId: "anthropic",
+				modelId: "claude-sonnet-4-5",
+				userImages: [image],
+			},
+			{ notify },
+		);
+		expect(firstArgOf(fakeCline.start)).toMatchObject({ userImages: [image] });
+		await vi.waitFor(() =>
+			expect(fakeCline.send).toHaveBeenCalledWith({
+				sessionId: "sess-1",
+				prompt: "look at this",
+				mode: "act",
+				userImages: [image],
 			}),
 		);
 	});
@@ -508,6 +887,151 @@ describe("ClineHubRuntime", () => {
 			| undefined;
 		expect(lastSend).not.toHaveProperty("userImages");
 	});
+	it("passes delivery through to cline.send", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness();
+		await runtime.sendMessage({
+			sessionId: "sess-1",
+			prompt: "also run tests",
+			mode: "act",
+			delivery: "queue",
+		});
+		expect(fakeCline.send).toHaveBeenCalledWith({
+			sessionId: "sess-1",
+			prompt: "also run tests",
+			mode: "act",
+			delivery: "queue",
+		});
+
+		fakeCline.send.mockClear();
+		await runtime.sendMessage({
+			sessionId: "sess-1",
+			prompt: "stop and do this",
+			mode: "plan",
+			delivery: "steer",
+		});
+		expect(fakeCline.send).toHaveBeenCalledWith({
+			sessionId: "sess-1",
+			prompt: "stop and do this",
+			mode: "plan",
+			delivery: "steer",
+		});
+	});
+
+	it("wraps pending prompt list/steer/update/delete and maps the views", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness();
+		const raw = { id: "pp_1", prompt: "Also run tests", delivery: "queue", attachmentCount: 0 };
+		const view = { promptId: "pp_1", prompt: "Also run tests", delivery: "queue" };
+
+		fakeCline.pendingPrompts.list.mockResolvedValueOnce([raw]);
+		await expect(runtime.listPendingPrompts("sess-1")).resolves.toEqual([view]);
+		expect(fakeCline.pendingPrompts.list).toHaveBeenCalledWith({ sessionId: "sess-1" });
+
+		// Omitting promptId uses the hub's atomic steerFirst.
+		fakeCline.pendingPrompts.steerFirst.mockResolvedValueOnce({
+			sessionId: "sess-1",
+			prompts: [raw],
+		});
+		await expect(runtime.steerPendingPrompt("sess-1")).resolves.toEqual([view]);
+		expect(fakeCline.pendingPrompts.steerFirst).toHaveBeenCalledWith({ sessionId: "sess-1" });
+
+		// Steering the head by id also goes through steerFirst.
+		fakeCline.pendingPrompts.list.mockResolvedValueOnce([raw]);
+		fakeCline.pendingPrompts.steerFirst.mockResolvedValueOnce({
+			sessionId: "sess-1",
+			prompts: [],
+		});
+		await expect(runtime.steerPendingPrompt("sess-1", "pp_1")).resolves.toEqual([]);
+		expect(fakeCline.pendingPrompts.steerFirst).toHaveBeenCalledTimes(2);
+
+		// A non-head prompt is promoted by marking its delivery as steer.
+		fakeCline.pendingPrompts.list.mockResolvedValueOnce([
+			raw,
+			{ id: "pp_2", prompt: "Later", delivery: "queue", attachmentCount: 0 },
+		]);
+		fakeCline.pendingPrompts.update.mockResolvedValueOnce({ sessionId: "sess-1", prompts: [] });
+		await expect(runtime.steerPendingPrompt("sess-1", "pp_2")).resolves.toEqual([]);
+		expect(fakeCline.pendingPrompts.update).toHaveBeenCalledWith({
+			sessionId: "sess-1",
+			promptId: "pp_2",
+			delivery: "steer",
+		});
+
+		fakeCline.pendingPrompts.update.mockResolvedValueOnce({
+			sessionId: "sess-1",
+			prompts: [raw],
+		});
+		await expect(
+			runtime.updatePendingPrompt("sess-1", "pp_1", {
+				prompt: "edited",
+				mode: "plan",
+				delivery: "steer",
+			}),
+		).resolves.toEqual([view]);
+		expect(fakeCline.pendingPrompts.update).toHaveBeenLastCalledWith({
+			sessionId: "sess-1",
+			promptId: "pp_1",
+			prompt: "edited",
+			mode: "plan",
+			delivery: "steer",
+		});
+
+		fakeCline.pendingPrompts.delete.mockResolvedValueOnce({ sessionId: "sess-1", prompts: [] });
+		await expect(runtime.removePendingPrompt("sess-1", "pp_1")).resolves.toEqual([]);
+		expect(fakeCline.pendingPrompts.delete).toHaveBeenCalledWith({
+			sessionId: "sess-1",
+			promptId: "pp_1",
+		});
+	});
+
+	it("reports a clear error when the hub runtime lacks pending-prompt support", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness();
+		const original = fakeCline.pendingPrompts;
+		(fakeCline as unknown as { pendingPrompts: unknown }).pendingPrompts = undefined;
+		await expect(runtime.listPendingPrompts("sess-1")).rejects.toThrow(
+			/Pending prompts are not supported/,
+		);
+		(fakeCline as unknown as { pendingPrompts: unknown }).pendingPrompts = original;
+	});
+
+	it("maps core pending_prompts and pending_prompt_submitted events for subscribers", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness();
+		const received: Array<{ sessionId: string; event: unknown }> = [];
+		runtime.subscribe((event) => received.push(event));
+
+		fakeCline.emit({
+			type: "pending_prompts",
+			payload: {
+				sessionId: "s1",
+				prompts: [{ id: "pp_1", prompt: "Also run tests", delivery: "queue", attachmentCount: 0 }],
+			},
+		});
+		fakeCline.emit({
+			type: "pending_prompt_submitted",
+			payload: {
+				sessionId: "s1",
+				id: "pp_1",
+				prompt: "Also run tests",
+				delivery: "queue",
+				attachmentCount: 0,
+			},
+		});
+
+		expect(received[0]).toEqual({
+			sessionId: "s1",
+			event: {
+				type: "pending.prompts",
+				prompts: [{ promptId: "pp_1", prompt: "Also run tests", delivery: "queue" }],
+			},
+		});
+		expect(received[1]).toMatchObject({
+			sessionId: "s1",
+			event: {
+				type: "message.upsert",
+				message: { id: "pending-pp_1", role: "user", text: "Also run tests" },
+			},
+		});
+	});
+
 	it("maps session history, details and transcript through the protocol vocabulary", async () => {
 		const { runtime, fakeCline } = await createRuntimeHarness();
 		const record = {
@@ -549,7 +1073,12 @@ describe("ClineHubRuntime", () => {
 				usage: { inputTokens: 10, outputTokens: 5, totalCost: 0.01 },
 			},
 		]);
-		expect(await runtime.getSession("sess-1")).toEqual(sessions[0]);
+		// `sessions.get` adds the original prompt and raw metadata for the edit-details dialog.
+		expect(await runtime.getSession("sess-1")).toEqual({
+			...sessions[0],
+			prompt: "Ignored because metadata has a title",
+			metadata: record.metadata,
+		});
 
 		const messages = await runtime.readMessages("sess-1");
 		expect(messages).toEqual([
@@ -572,6 +1101,140 @@ describe("ClineHubRuntime", () => {
 		]);
 	});
 
+	it("maps session checkpoints onto the summary and caps history at 50", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness();
+		const history = Array.from({ length: 60 }, (_, index) => ({
+			ref: `ref-${index + 1}`,
+			createdAt: 1_700_000_000_000 + index,
+			runCount: index + 1,
+			kind: index % 2 === 0 ? "stash" : "commit",
+		}));
+		fakeCline.listHistory.mockResolvedValueOnce([
+			{
+				sessionId: "sess-1",
+				metadata: {
+					checkpoint: {
+						latest: { ...history[59], kind: "stash" },
+						history: [
+							// Malformed entries are filtered out.
+							{ ref: "bad", createdAt: 1, runCount: 0 },
+							...history,
+						],
+					},
+				},
+			},
+			{
+				sessionId: "sess-2",
+				metadata: { checkpoint: { history: [] } },
+			},
+		]);
+		const sessions = await runtime.listSessions();
+		expect(sessions).toHaveLength(2);
+		const checkpoints = sessions[0]?.checkpoints;
+		expect(checkpoints?.latest).toEqual({
+			runCount: 60,
+			createdAt: 1_700_000_000_059,
+			kind: "stash",
+		});
+		// The most recent 50 valid entries are kept.
+		expect(checkpoints?.history).toHaveLength(50);
+		expect(checkpoints?.history[0]).toEqual({
+			runCount: 11,
+			createdAt: 1_700_000_000_010,
+			kind: "stash",
+		});
+		expect(checkpoints?.history[49]?.runCount).toBe(60);
+		// A record with only an empty history exposes no checkpoints.
+		expect(sessions[1]?.checkpoints).toBeUndefined();
+	});
+
+	it("compares a checkpoint, resolves the session cwd and truncates oversized results", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness();
+		fakeCline.get.mockResolvedValueOnce({
+			sessionId: "sess-1",
+			cwd: "/custom/work",
+			workspaceRoot: "/repo",
+		});
+		const big = "x".repeat(200 * 1024 + 100);
+		fakeCline.compareCheckpoint.mockResolvedValueOnce({
+			checkpoint: { ref: "ref-2", createdAt: 1_700_000_000_000, runCount: 2, kind: "commit" },
+			cwd: "/custom/work",
+			diffs: [
+				...Array.from({ length: 55 }, (_, index) => ({
+					filePath: `file-${index}.ts`,
+					leftContent: "a",
+					rightContent: "b",
+				})),
+			],
+		});
+		const result = await runtime.compareCheckpoint("sess-1", 2);
+		expect(fakeCline.compareCheckpoint).toHaveBeenCalledWith({
+			sessionId: "sess-1",
+			checkpointRunCount: 2,
+			cwd: "/custom/work",
+		});
+		expect(result.diffs).toHaveLength(50);
+		expect(result.truncated).toBe(true);
+		expect(result.checkpoint).toEqual({
+			runCount: 2,
+			createdAt: 1_700_000_000_000,
+			kind: "commit",
+		});
+
+		fakeCline.get.mockResolvedValueOnce({ sessionId: "sess-1", workspaceRoot: "/repo" });
+		fakeCline.compareCheckpoint.mockResolvedValueOnce({
+			checkpoint: { ref: "ref-3", createdAt: 1_700_000_000_000, runCount: 3 },
+			cwd: "/repo",
+			diffs: [{ filePath: "big.txt", leftContent: big, rightContent: "small" }],
+		});
+		const truncated = await runtime.compareCheckpoint("sess-1", 3);
+		expect(fakeCline.compareCheckpoint).toHaveBeenLastCalledWith({
+			sessionId: "sess-1",
+			checkpointRunCount: 3,
+			cwd: "/repo",
+		});
+		expect(truncated.truncated).toBe(true);
+		expect(Buffer.byteLength(truncated.diffs[0]?.leftContent ?? "", "utf8")).toBeLessThanOrEqual(
+			200 * 1024,
+		);
+		expect(truncated.diffs[0]?.rightContent).toBe("small");
+	});
+
+	it("restores a checkpoint with and without a forked session id", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness();
+		fakeCline.get.mockResolvedValueOnce({ sessionId: "sess-1", workspaceRoot: "/repo" });
+		const workspace = await runtime.restoreCheckpoint("sess-1", 2, {
+			workspace: true,
+			messages: false,
+		});
+		expect(fakeCline.restore).toHaveBeenCalledWith({
+			sessionId: "sess-1",
+			checkpointRunCount: 2,
+			restore: { workspace: true, messages: false },
+			cwd: "/repo",
+		});
+		expect(workspace).toEqual({ restored: true });
+
+		fakeCline.get.mockResolvedValueOnce({ sessionId: "sess-1", workspaceRoot: "/repo" });
+		fakeCline.restore.mockResolvedValueOnce({
+			sessionId: "fork-1",
+			checkpoint: { ref: "ref-2", createdAt: 1_700_000_000_000, runCount: 2, kind: "stash" },
+			messages: plainTextHistory,
+		});
+		const forked = await runtime.restoreCheckpoint("sess-1", 2, {
+			messages: true,
+			workspace: false,
+		});
+		expect(forked).toEqual({
+			sessionId: "fork-1",
+			restored: true,
+			messages: [
+				{ id: "u1", role: "user", text: "Hello", createdAt: 1_000 },
+				{ id: "a1", role: "assistant", text: "Hi there", createdAt: 2_000 },
+			],
+		});
+	});
+
 	it("maps abort, stop, delete and metadata updates onto ClineCore", async () => {
 		const { runtime, fakeCline } = await createRuntimeHarness();
 		await runtime.abort("sess-1");
@@ -590,6 +1253,125 @@ describe("ClineHubRuntime", () => {
 		fakeCline.get.mockResolvedValueOnce(undefined);
 		await runtime.updateSessionMetadata("sess-2", { tag: "x" });
 		expect(fakeCline.update).toHaveBeenLastCalledWith("sess-2", { metadata: { tag: "x" } });
+	});
+
+	it("updates a session's title, prompt and merged metadata through cline.update", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness();
+		await runtime.updateSession("sess-1", { title: "New title", prompt: "New prompt" });
+		expect(fakeCline.update).toHaveBeenCalledWith("sess-1", {
+			title: "New title",
+			prompt: "New prompt",
+		});
+
+		fakeCline.get.mockResolvedValueOnce({ metadata: { keep: 1 } });
+		await runtime.updateSession("sess-1", { metadata: { tag: "x" } });
+		expect(fakeCline.update).toHaveBeenLastCalledWith("sess-1", {
+			metadata: { keep: 1, tag: "x" },
+		});
+
+		await runtime.updateSession("sess-2", { title: null, prompt: null, metadata: null });
+		expect(fakeCline.update).toHaveBeenLastCalledWith("sess-2", {
+			title: null,
+			prompt: null,
+			metadata: null,
+		});
+	});
+
+	it("forks a session through the hub session.fork command when available", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness();
+		fakeCline.get.mockResolvedValueOnce({
+			sessionId: "sess-1",
+			provider: "anthropic",
+			model: "claude-sonnet-4-5",
+		});
+		fakeCline.readMessages.mockResolvedValueOnce(plainTextHistory);
+		coreMock.nodeHubCommand.mockResolvedValueOnce({
+			version: "v1",
+			ok: true,
+			payload: { sessionId: "hub-fork" },
+		});
+		await expect(runtime.forkSession("sess-1")).resolves.toEqual({ sessionId: "hub-fork" });
+		expect(coreMock.nodeHubCommand).toHaveBeenCalledWith(
+			"session.fork",
+			expect.objectContaining({ sessionId: "sess-1", beforeRunCount: 1 }),
+		);
+		expect(fakeCline.start).not.toHaveBeenCalled();
+	});
+
+	it("falls back to a transcript clone when the hub does not support session.fork", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness();
+		const history = [
+			{ id: "u1", role: "user", content: "First", ts: 1_000 },
+			{ id: "a1", role: "assistant", content: [{ type: "text", text: "One" }], ts: 2_000 },
+			{ id: "u2", role: "user", content: "Second", ts: 3_000 },
+			{ id: "a2", role: "assistant", content: [{ type: "text", text: "Two" }], ts: 4_000 },
+			{ id: "u3", role: "user", content: "Third", ts: 5_000 },
+		];
+		fakeCline.get.mockResolvedValueOnce({
+			sessionId: "sess-1",
+			provider: "anthropic",
+			model: "claude-sonnet-4-5",
+			source: "web",
+			workspaceRoot: "/repo",
+			cwd: "/repo",
+			prompt: "First",
+			metadata: { title: "Kept", mode: "plan", autoApproveTools: true, reasonLevel: "high" },
+		});
+		fakeCline.readMessages.mockResolvedValueOnce(history);
+		fakeCline.start.mockResolvedValueOnce({ sessionId: "fork-1" });
+		coreMock.nodeHubCommand.mockResolvedValueOnce({ version: "v1", ok: false });
+
+		await expect(runtime.forkSession("sess-1", "a1")).resolves.toEqual({ sessionId: "fork-1" });
+		expect(coreMock.nodeHubCommand).toHaveBeenCalledWith(
+			"session.fork",
+			expect.objectContaining({ sessionId: "sess-1", beforeRunCount: 1 }),
+		);
+		expect(fakeCline.start).toHaveBeenCalledWith(
+			expect.objectContaining({
+				source: "web",
+				interactive: true,
+				initialMessages: history.slice(0, 2),
+				toolPolicies: { "*": { autoApprove: true } },
+				config: expect.objectContaining({
+					providerId: "anthropic",
+					modelId: "claude-sonnet-4-5",
+					mode: "plan",
+					thinking: true,
+					reasoningEffort: "high",
+					workspaceRoot: "/repo",
+					cwd: "/repo",
+				}),
+				sessionMetadata: expect.objectContaining({
+					title: "Kept",
+					mode: "plan",
+					autoApproveTools: true,
+					reasonLevel: "high",
+					fork: expect.objectContaining({
+						forkedFromSessionId: "sess-1",
+						source: "web",
+						beforeRunCount: 1,
+					}),
+				}),
+			}),
+		);
+		// The forked session id is generated by the hub, not reused from the source session.
+		const startInput = firstArgOf(fakeCline.start);
+		expect(startInput.config).not.toHaveProperty("sessionId");
+	});
+
+	it("forks the whole transcript when no message anchor is given", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness();
+		fakeCline.get.mockResolvedValueOnce({
+			sessionId: "sess-1",
+			provider: "anthropic",
+			model: "claude-sonnet-4-5",
+		});
+		fakeCline.readMessages.mockResolvedValueOnce(plainTextHistory);
+		fakeCline.start.mockResolvedValueOnce({ sessionId: "fork-all" });
+		coreMock.nodeHubCommand.mockResolvedValueOnce({ version: "v1", ok: false });
+
+		await expect(runtime.forkSession("sess-1")).resolves.toEqual({ sessionId: "fork-all" });
+		expect(firstArgOf(fakeCline.start).initialMessages).toEqual(plainTextHistory);
 	});
 
 	it("applies provider/model/reasoning overrides to a hosted session before sending", async () => {
@@ -702,6 +1484,537 @@ describe("ClineHubRuntime", () => {
 		});
 	});
 
+	it("does not rebuild when the requested auto-approve policy matches", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness();
+		fakeCline.get.mockResolvedValue({
+			sessionId: "sess-1",
+			metadata: { mode: "act", autoApproveTools: false },
+		});
+
+		await runtime.sendMessage({
+			sessionId: "sess-1",
+			prompt: "still asking",
+			mode: "act",
+			autoApproveTools: false,
+		});
+
+		expect(fakeCline.start).not.toHaveBeenCalled();
+		expect(fakeCline.send).toHaveBeenCalledWith({
+			sessionId: "sess-1",
+			prompt: "still asking",
+			mode: "act",
+		});
+	});
+
+	it("rebuilds the runtime and persists metadata when the auto-approve policy flips", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness();
+		const record = {
+			sessionId: "sess-1",
+			source: "web",
+			provider: "anthropic",
+			model: "claude-sonnet-4-5",
+			workspaceRoot: "/repo",
+			cwd: "/repo",
+			metadata: { mode: "act", autoApproveTools: false },
+		};
+		fakeCline.get.mockResolvedValue(record);
+		fakeCline.readLiveMessages.mockResolvedValue(plainTextHistory);
+		fakeCline.start.mockResolvedValue({ sessionId: "sess-1" });
+
+		await runtime.sendMessage({
+			sessionId: "sess-1",
+			prompt: "auto now",
+			mode: "act",
+			autoApproveTools: true,
+		});
+
+		expect(fakeCline.start).toHaveBeenCalledWith(
+			expect.objectContaining({
+				toolPolicies: { "*": { autoApprove: true } },
+				sessionMetadata: expect.objectContaining({ mode: "act", autoApproveTools: true }),
+			}),
+		);
+		expect(fakeCline.update).toHaveBeenCalledWith("sess-1", {
+			metadata: expect.objectContaining({ mode: "act", autoApproveTools: true }),
+		});
+		expect(fakeCline.send).toHaveBeenCalledWith({
+			sessionId: "sess-1",
+			prompt: "auto now",
+			mode: "act",
+		});
+
+		// Flip back on the next turn (the persisted metadata now says true).
+		fakeCline.get.mockResolvedValue({
+			...record,
+			metadata: { mode: "act", autoApproveTools: true },
+		});
+		fakeCline.start.mockClear();
+		fakeCline.update.mockClear();
+		await runtime.sendMessage({
+			sessionId: "sess-1",
+			prompt: "ask again",
+			mode: "act",
+			autoApproveTools: false,
+		});
+
+		expect(fakeCline.start).toHaveBeenCalledWith(
+			expect.objectContaining({
+				toolPolicies: { "*": { autoApprove: false } },
+				sessionMetadata: expect.objectContaining({ mode: "act", autoApproveTools: false }),
+			}),
+		);
+		expect(fakeCline.update).toHaveBeenCalledWith("sess-1", {
+			metadata: expect.objectContaining({ mode: "act", autoApproveTools: false }),
+		});
+	});
+
+	it("treats a legacy record without autoApproveTools metadata as asking", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness();
+		const record = {
+			sessionId: "legacy-1",
+			source: "web",
+			provider: "anthropic",
+			model: "claude-sonnet-4-5",
+			workspaceRoot: "/repo",
+			cwd: "/repo",
+			metadata: { mode: "act" },
+		};
+		fakeCline.get.mockResolvedValue(record);
+		fakeCline.readLiveMessages.mockResolvedValue(plainTextHistory);
+		fakeCline.start.mockResolvedValue({ sessionId: "legacy-1" });
+
+		// Requesting false matches the implicit legacy default: no rebuild.
+		await runtime.sendMessage({
+			sessionId: "legacy-1",
+			prompt: "ask",
+			mode: "act",
+			autoApproveTools: false,
+		});
+		expect(fakeCline.start).not.toHaveBeenCalled();
+
+		// Requesting true differs: rebuild and persist.
+		await runtime.sendMessage({
+			sessionId: "legacy-1",
+			prompt: "auto",
+			mode: "act",
+			autoApproveTools: true,
+		});
+		expect(fakeCline.start).toHaveBeenCalledWith(
+			expect.objectContaining({
+				toolPolicies: { "*": { autoApprove: true } },
+				sessionMetadata: expect.objectContaining({ mode: "act", autoApproveTools: true }),
+			}),
+		);
+		expect(fakeCline.update).toHaveBeenCalledWith("legacy-1", {
+			metadata: expect.objectContaining({ mode: "act", autoApproveTools: true }),
+		});
+	});
+
+	it("maps metadata.autoApproveTools onto the session summary", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness();
+		fakeCline.get.mockResolvedValueOnce({
+			sessionId: "sess-1",
+			metadata: { autoApproveTools: true },
+		});
+		expect((await runtime.getSession("sess-1"))?.autoApproveTools).toBe(true);
+
+		fakeCline.get.mockResolvedValueOnce({ sessionId: "sess-2", metadata: {} });
+		expect((await runtime.getSession("sess-2"))?.autoApproveTools).toBeUndefined();
+	});
+
+	it("rebuilds the runtime and persists metadata when the team/subagent flags differ", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness();
+		const record = {
+			sessionId: "sess-1",
+			source: "web",
+			provider: "anthropic",
+			model: "claude-sonnet-4-5",
+			workspaceRoot: "/repo",
+			cwd: "/repo",
+			metadata: { mode: "act", autoApproveTools: false, enableTeams: false, enableSubagents: true },
+		};
+		fakeCline.get.mockResolvedValue(record);
+		fakeCline.readLiveMessages.mockResolvedValue(plainTextHistory);
+		fakeCline.start.mockResolvedValue({ sessionId: "sess-1" });
+
+		await runtime.sendMessage({
+			sessionId: "sess-1",
+			prompt: "start a team",
+			mode: "act",
+			enableTeams: true,
+			enableSubagents: false,
+		});
+
+		expect(fakeCline.start).toHaveBeenCalledWith(
+			expect.objectContaining({
+				config: expect.objectContaining({
+					enableAgentTeams: true,
+					enableSpawnAgent: false,
+				}),
+				sessionMetadata: expect.objectContaining({
+					mode: "act",
+					autoApproveTools: false,
+					enableTeams: true,
+					enableSubagents: false,
+				}),
+			}),
+		);
+		expect(fakeCline.update).toHaveBeenCalledWith("sess-1", {
+			metadata: expect.objectContaining({ enableTeams: true, enableSubagents: false }),
+		});
+
+		// Persisted metadata now matches the requested flags: the next turn reuses the runtime.
+		fakeCline.get.mockResolvedValue({
+			...record,
+			metadata: {
+				mode: "act",
+				autoApproveTools: false,
+				enableTeams: true,
+				enableSubagents: false,
+			},
+		});
+		fakeCline.start.mockClear();
+		await runtime.sendMessage({
+			sessionId: "sess-1",
+			prompt: "next",
+			mode: "act",
+			enableTeams: true,
+			enableSubagents: false,
+		});
+		expect(fakeCline.start).not.toHaveBeenCalled();
+	});
+
+	it("does not rebuild when the requested team/subagent flags match the defaults", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness();
+		fakeCline.get.mockResolvedValue({
+			sessionId: "sess-1",
+			source: "web",
+			provider: "anthropic",
+			model: "claude-sonnet-4-5",
+			workspaceRoot: "/repo",
+			cwd: "/repo",
+			metadata: { mode: "act" },
+		});
+
+		await runtime.sendMessage({
+			sessionId: "sess-1",
+			prompt: "plain",
+			mode: "act",
+			enableTeams: false,
+			enableSubagents: false,
+		});
+		expect(fakeCline.start).not.toHaveBeenCalled();
+
+		// A legacy record without the flags behaves as teams off / subagents off.
+		fakeCline.start.mockClear();
+		fakeCline.readLiveMessages.mockResolvedValue(plainTextHistory);
+		fakeCline.start.mockResolvedValueOnce({ sessionId: "sess-1" });
+		await runtime.sendMessage({
+			sessionId: "sess-1",
+			prompt: "allow subagents",
+			mode: "act",
+			enableSubagents: true,
+		});
+		expect(fakeCline.start).toHaveBeenCalledWith(
+			expect.objectContaining({
+				config: expect.objectContaining({ enableSpawnAgent: true, enableAgentTeams: false }),
+				sessionMetadata: expect.objectContaining({
+					enableTeams: false,
+					enableSubagents: true,
+				}),
+			}),
+		);
+		expect(fakeCline.update).toHaveBeenCalledWith("sess-1", {
+			metadata: expect.objectContaining({ enableSubagents: true }),
+		});
+	});
+
+	it("maps metadata.enableTeams/enableSubagents onto the session summary", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness();
+		fakeCline.get.mockResolvedValueOnce({
+			sessionId: "sess-1",
+			metadata: { enableTeams: true, enableSubagents: false },
+		});
+		const enabled = await runtime.getSession("sess-1");
+		expect(enabled?.enableTeams).toBe(true);
+		expect(enabled?.enableSubagents).toBe(false);
+
+		fakeCline.get.mockResolvedValueOnce({ sessionId: "sess-2", metadata: {} });
+		const legacy = await runtime.getSession("sess-2");
+		expect(legacy?.enableTeams).toBeUndefined();
+		expect(legacy?.enableSubagents).toBeUndefined();
+	});
+
+	it("assembles sessions.context from usage, model limits and compaction state", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness();
+		fakeCline.get.mockResolvedValue({
+			sessionId: "sess-1",
+			provider: "anthropic",
+			model: "claude-sonnet-4-5",
+			metadata: {},
+		});
+		coreMock.setProviderConfig({ provider: "anthropic" });
+		coreMock.getLocalProviderModels.mockResolvedValue({
+			providerId: "anthropic",
+			models: [{ id: "claude-sonnet-4-5", name: "Claude Sonnet 4.5", contextWindow: 200_000 }],
+		});
+		fakeCline.getAccumulatedUsage.mockResolvedValue({
+			usage: {
+				inputTokens: 100,
+				outputTokens: 10,
+				cacheReadTokens: 0,
+				cacheWriteTokens: 0,
+				totalCost: 0.01,
+			},
+			aggregateUsage: {
+				inputTokens: 1_200,
+				outputTokens: 300,
+				cacheReadTokens: 50,
+				cacheWriteTokens: 0,
+				totalCost: 0.25,
+			},
+		});
+		fakeCline.readSessionCompactionState.mockResolvedValue({
+			version: 1,
+			updated_at: "2023-11-14T22:13:20.000Z",
+			source_message_count: 42,
+			messages: [],
+		});
+
+		// A usage agent event (from `usage.updated`) records the last request's input tokens.
+		fakeCline.emit({
+			type: "agent_event",
+			payload: {
+				sessionId: "sess-1",
+				event: {
+					type: "usage",
+					inputTokens: 12_400,
+					outputTokens: 300,
+					totalInputTokens: 12_400,
+					totalOutputTokens: 300,
+				},
+			},
+		});
+
+		await expect(runtime.sessionContext("sess-1")).resolves.toEqual({
+			usedTokens: 12_400,
+			// Context window only → core's 90% effective-input rule.
+			maxInputTokens: 180_000,
+			aggregateUsage: {
+				inputTokens: 1_200,
+				outputTokens: 300,
+				cacheReadTokens: 50,
+				cacheWriteTokens: 0,
+				totalCost: 0.25,
+			},
+			compaction: { updatedAt: "2023-11-14T22:13:20.000Z", sourceMessageCount: 42 },
+		});
+
+		// An explicit maxInputTokens is authoritative (clamped by the context window).
+		coreMock.getLocalProviderModels.mockResolvedValue({
+			providerId: "anthropic",
+			models: [
+				{
+					id: "claude-sonnet-4-5",
+					name: "Claude Sonnet 4.5",
+					contextWindow: 200_000,
+					maxInputTokens: 150_000,
+				},
+			],
+		});
+		expect((await runtime.sessionContext("sess-1")).maxInputTokens).toBe(150_000);
+
+		// Missing record surfaces a clear rpc_failed error.
+		fakeCline.get.mockResolvedValueOnce(undefined);
+		await expect(runtime.sessionContext("missing")).rejects.toThrow("was not found");
+	});
+
+	it("attaches the last request input tokens to turn.done as context", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness();
+		const events: unknown[] = [];
+		runtime.subscribe((event) => events.push(event));
+		fakeCline.emit({
+			type: "agent_event",
+			payload: {
+				sessionId: "sess-1",
+				event: {
+					type: "usage",
+					inputTokens: 8_000,
+					outputTokens: 100,
+					totalInputTokens: 8_000,
+					totalOutputTokens: 100,
+				},
+			},
+		});
+		fakeCline.emit({
+			type: "agent_event",
+			payload: {
+				sessionId: "sess-1",
+				event: { type: "done", reason: "completed", text: "done", iterations: 1 },
+			},
+		});
+		const done = events.find(
+			(event) =>
+				typeof event === "object" &&
+				event !== null &&
+				(event as { event?: { type?: string } }).event?.type === "turn.done",
+		) as { event: { context?: unknown } } | undefined;
+		expect(done?.event.context).toEqual({ usedTokens: 8_000 });
+	});
+
+	it("maps metadata.compaction onto the session summary", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness();
+		fakeCline.get.mockResolvedValueOnce({
+			sessionId: "sess-1",
+			metadata: { compaction: { enabled: true, strategy: "basic" } },
+		});
+		expect((await runtime.getSession("sess-1"))?.compaction).toEqual({
+			enabled: true,
+			strategy: "basic",
+		});
+		fakeCline.get.mockResolvedValueOnce({ sessionId: "sess-2", metadata: {} });
+		expect((await runtime.getSession("sess-2"))?.compaction).toBeUndefined();
+	});
+
+	it("startSession maps compaction onto the start input and metadata", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness();
+		await runtime.startSession(
+			{
+				prompt: "hello",
+				mode: "act",
+				providerId: "anthropic",
+				modelId: "m",
+				compaction: { enabled: true, strategy: "basic" },
+			},
+			{ notify: vi.fn() },
+		);
+		const input = firstArgOf(fakeCline.start);
+		expect(input.config).toEqual(
+			expect.objectContaining({ compaction: { enabled: true, strategy: "basic" } }),
+		);
+		expect(input.sessionMetadata).toEqual(
+			expect.objectContaining({ compaction: { enabled: true, strategy: "basic" } }),
+		);
+	});
+
+	it("persists compaction settings and rebuilds the runtime on the next turn", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness();
+		const record = {
+			sessionId: "sess-1",
+			source: "web",
+			provider: "anthropic",
+			model: "claude-sonnet-4-5",
+			workspaceRoot: "/repo",
+			cwd: "/repo",
+			metadata: { mode: "act", autoApproveTools: false },
+		};
+		fakeCline.get.mockResolvedValue(record);
+
+		await runtime.startSession(
+			{ prompt: "hello", mode: "act", providerId: "anthropic", modelId: "m" },
+			{ notify: vi.fn() },
+		);
+		fakeCline.start.mockClear();
+		fakeCline.update.mockClear();
+
+		await runtime.setCompaction("sess-1", { enabled: true, strategy: "basic" });
+		expect(fakeCline.update).toHaveBeenCalledWith("sess-1", {
+			metadata: expect.objectContaining({ compaction: { enabled: true, strategy: "basic" } }),
+		});
+		// Nothing is rebuilt mid-session; the next turn picks the new config up.
+		expect(fakeCline.start).not.toHaveBeenCalled();
+
+		const updatedRecord = {
+			...record,
+			metadata: {
+				mode: "act",
+				autoApproveTools: false,
+				compaction: { enabled: true, strategy: "basic" },
+			},
+		};
+		fakeCline.get.mockResolvedValue(updatedRecord);
+		fakeCline.readLiveMessages.mockResolvedValue(plainTextHistory);
+		fakeCline.start.mockResolvedValueOnce({ sessionId: "sess-1" });
+
+		await runtime.sendMessage({ sessionId: "sess-1", prompt: "next", mode: "act" });
+		expect(fakeCline.start).toHaveBeenCalledWith(
+			expect.objectContaining({
+				config: expect.objectContaining({ compaction: { enabled: true, strategy: "basic" } }),
+				sessionMetadata: expect.objectContaining({
+					compaction: { enabled: true, strategy: "basic" },
+				}),
+			}),
+		);
+
+		// The rebuilt runtime now matches the persisted settings: the following turn reuses it.
+		fakeCline.start.mockClear();
+		await runtime.sendMessage({ sessionId: "sess-1", prompt: "again", mode: "act" });
+		expect(fakeCline.start).not.toHaveBeenCalled();
+
+		// Switching strategy triggers another rebuild.
+		const switchedRecord = {
+			...updatedRecord,
+			metadata: { ...updatedRecord.metadata, compaction: { enabled: true, strategy: "agentic" } },
+		};
+		fakeCline.get.mockResolvedValue(switchedRecord);
+		fakeCline.start.mockResolvedValueOnce({ sessionId: "sess-1" });
+		await runtime.sendMessage({ sessionId: "sess-1", prompt: "switch", mode: "act" });
+		expect(fakeCline.start).toHaveBeenCalledWith(
+			expect.objectContaining({
+				config: expect.objectContaining({ compaction: { enabled: true, strategy: "agentic" } }),
+			}),
+		);
+	});
+
+	it("merges partial setCompaction updates with recorded settings", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness();
+		fakeCline.get.mockResolvedValue({
+			sessionId: "sess-1",
+			metadata: { compaction: { enabled: true, strategy: "agentic" } },
+		});
+		await runtime.setCompaction("sess-1", { enabled: false });
+		expect(fakeCline.update).toHaveBeenCalledWith("sess-1", {
+			metadata: expect.objectContaining({
+				compaction: { enabled: false, strategy: "agentic" },
+			}),
+		});
+	});
+
+	it("maps provider catalog contextWindow and maxInputTokens onto model views", async () => {
+		const { runtime } = await createRuntimeHarness();
+		coreMock.setProviderConfig({ provider: "anthropic" });
+		coreMock.getLocalProviderModels.mockResolvedValue({
+			providerId: "anthropic",
+			models: [
+				{
+					id: "claude-sonnet-4-5",
+					name: "Claude Sonnet 4.5",
+					contextWindow: 200_000,
+					maxInputTokens: 180_000,
+				},
+			],
+		});
+		await expect(runtime.providerModels("anthropic")).resolves.toEqual([
+			{
+				id: "claude-sonnet-4-5",
+				name: "Claude Sonnet 4.5",
+				contextWindow: 200_000,
+				maxInputTokens: 180_000,
+			},
+		]);
+	});
+
+	it("starts a session with auto-approve enabled by default", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness();
+		await runtime.startSession(
+			{ prompt: "hello", mode: "act", providerId: "anthropic", modelId: "m" },
+			{ notify: vi.fn() },
+		);
+		const input = firstArgOf(fakeCline.start);
+		expect(input.toolPolicies).toEqual({ "*": { autoApprove: true } });
+		expect(input.sessionMetadata).toEqual(expect.objectContaining({ autoApproveTools: true }));
+	});
+
 	it("adopts a session the hub does not host and retries the send", async () => {
 		const { runtime, fakeCline } = await createRuntimeHarness();
 		const notHosted = Object.assign(new Error("Unknown session: vscode-1"), {
@@ -736,7 +2049,7 @@ describe("ClineHubRuntime", () => {
 					cwd: "C:\\repo",
 					workspaceRoot: "C:\\repo",
 					enableTools: true,
-					enableSpawnAgent: true,
+					enableSpawnAgent: false,
 					enableAgentTeams: false,
 					teamName: "cline-remote",
 					checkpoint: { enabled: true },
@@ -1222,6 +2535,31 @@ describe("ClineHubRuntime workspaces, file index and slash commands", () => {
 		for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 	});
 
+	it("keeps the desktop Hub directory out of the picker and uses each session's folder", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness({
+			workspaceRoot: "/internal-hub",
+			workspaces: [],
+		});
+		expect(runtime.info.workspaces).toEqual([]);
+		const request = {
+			prompt: "fix it",
+			mode: "act" as const,
+			providerId: "anthropic",
+			modelId: "m",
+		};
+		await expect(runtime.startSession(request, { notify: vi.fn() })).rejects.toThrow(/workspace/i);
+		for (const prefix of ["project-a-", "project-b-"]) {
+			const folder = mkdtempSync(join(tmpdir(), prefix));
+			tempDirs.push(folder);
+			await runtime.startSession({ ...request, workspaceRoot: folder }, { notify: vi.fn() });
+			expect(fakeCline.start).toHaveBeenLastCalledWith(
+				expect.objectContaining({
+					config: expect.objectContaining({ workspaceRoot: folder, cwd: folder }),
+				}),
+			);
+		}
+	});
+
 	it("advertises configured workspaces and starts sessions in the requested one", async () => {
 		const { runtime, fakeCline } = await createRuntimeHarness({
 			workspaceRoot: "/repo",
@@ -1241,6 +2579,93 @@ describe("ClineHubRuntime workspaces, file index and slash commands", () => {
 		);
 		const input = firstArgOf(fakeCline.start);
 		expect(input.config).toMatchObject({ workspaceRoot: "/other", cwd: "/other" });
+	});
+
+	it("creates a worktree when worktree: true and starts the session in it", async () => {
+		const tempRoot = mkdtempSync(join(tmpdir(), "cr-worktree-"));
+		tempDirs.push(tempRoot);
+		const repo = join(tempRoot, "repo");
+		mkdirSync(repo, { recursive: true });
+		const git = (args: string[]): void => {
+			execFileSync("git", ["-C", repo, ...args], { stdio: "ignore" });
+		};
+		git(["init"]);
+		git(["config", "user.email", "test@example.com"]);
+		git(["config", "user.name", "Test User"]);
+		writeFileSync(join(repo, "README.md"), "hello\n");
+		git(["add", "."]);
+		git(["commit", "-m", "initial commit"]);
+		const dataDir = join(tempRoot, ".cline", "data");
+		const { runtime, fakeCline } = await createRuntimeHarness({
+			workspaceRoot: repo,
+			workspaces: [repo],
+			dataDir,
+		});
+
+		const notify = vi.fn();
+		const result = await runtime.startSession(
+			{
+				prompt: "fix it",
+				mode: "act",
+				providerId: "anthropic",
+				modelId: "m",
+				workspaceRoot: repo,
+				worktree: true,
+				worktreeName: "feature",
+			},
+			{ notify },
+		);
+		const expectedPath = join(tempRoot, ".cline", "worktrees", "feature");
+		expect(result.sessionId).toBe("sess-1");
+		expect(existsSync(expectedPath)).toBe(true);
+		const input = firstArgOf(fakeCline.start);
+		expect(input.config).toMatchObject({ workspaceRoot: expectedPath, cwd: expectedPath });
+		expect(input.sessionMetadata).toMatchObject({ worktreeOf: repo });
+
+		const summary = mapSessionRecordToSummary({
+			sessionId: "s_1",
+			workspaceRoot: expectedPath,
+			metadata: { worktreeOf: repo },
+		});
+		expect(summary.worktreeOf).toBe(repo);
+		expect(summary.workspaceRoot).toBe(expectedPath);
+	});
+
+	it("adds trust guidance with the worktree path when the hub rejects an untrusted worktree", async () => {
+		const tempRoot = mkdtempSync(join(tmpdir(), "cr-worktree-trust-"));
+		tempDirs.push(tempRoot);
+		const repo = join(tempRoot, "repo");
+		mkdirSync(repo, { recursive: true });
+		const git = (args: string[]): void => {
+			execFileSync("git", ["-C", repo, ...args], { stdio: "ignore" });
+		};
+		git(["init"]);
+		git(["config", "user.email", "test@example.com"]);
+		git(["config", "user.name", "Test User"]);
+		writeFileSync(join(repo, "README.md"), "hello\n");
+		git(["add", "."]);
+		git(["commit", "-m", "initial commit"]);
+		const { runtime, fakeCline } = await createRuntimeHarness({
+			workspaceRoot: repo,
+			workspaces: [repo],
+			dataDir: join(tempRoot, ".cline", "data"),
+		});
+		fakeCline.start.mockRejectedValueOnce(new Error("Workspace is not trusted: /x"));
+
+		await expect(
+			runtime.startSession(
+				{
+					prompt: "fix it",
+					mode: "act",
+					providerId: "anthropic",
+					modelId: "m",
+					workspaceRoot: repo,
+					worktree: true,
+					worktreeName: "trusted",
+				},
+				{ notify: vi.fn() },
+			),
+		).rejects.toThrow(/worktree .* must be trusted/i);
 	});
 
 	it("accepts a custom absolute workspace directory and rejects invalid ones", async () => {
@@ -1319,6 +2744,217 @@ describe("ClineHubRuntime workspaces, file index and slash commands", () => {
 			{ name: "deploy", kind: "skill" },
 		]);
 		coreMock.setRuntimeCommands([]);
+	});
+
+	it("lists customisation settings through cline.settings and maps items", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness();
+		const snapshot = {
+			workflows: [],
+			rules: [
+				{
+					id: "rule-1",
+					name: "style-guide",
+					path: "/repo/.clinerules/style-guide.md",
+					kind: "rule",
+					source: "workspace",
+					enabled: true,
+					toggleable: true,
+					agentPlugin: false,
+					pluginPath: "/ignored",
+				},
+			],
+			plugins: [
+				{
+					id: "plugin-1",
+					name: "example",
+					path: "/srv/plugins/example",
+					kind: "plugin",
+					source: "workspace-plugin",
+					enabled: true,
+					pluginName: "example",
+					contributions: {
+						inspectionStatus: "available",
+						capabilities: ["tools"],
+						tools: ["lint"],
+						skills: ["review"],
+						rules: [],
+						hooks: ["pre_tool_use"],
+						commands: ["check"],
+						mcpServers: [],
+						providers: [],
+					},
+				},
+			],
+			skills: [],
+			tools: [],
+			mcp: [],
+		};
+		fakeCline.settings.list.mockResolvedValueOnce(snapshot);
+
+		const result = await runtime.listSettings("/repo");
+
+		expect(fakeCline.settings.list).toHaveBeenCalledWith({ workspaceRoot: "/repo" });
+		expect(result.rules).toEqual([
+			{
+				id: "rule-1",
+				name: "style-guide",
+				path: "/repo/.clinerules/style-guide.md",
+				kind: "rule",
+				source: "workspace",
+				enabled: true,
+				toggleable: true,
+			},
+		]);
+		expect(result.plugins[0]).toMatchObject({
+			id: "plugin-1",
+			pluginName: "example",
+			contributions: {
+				tools: ["lint"],
+				skills: ["review"],
+				hooks: ["pre_tool_use"],
+				commands: ["check"],
+			},
+		});
+		expect(result.plugins[0]).not.toHaveProperty("pluginPath");
+	});
+
+	it("toggles a customisation item with the resolved workspace", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness();
+		fakeCline.settings.toggle.mockResolvedValueOnce({
+			snapshot: {
+				...EMPTY_SETTINGS_SNAPSHOT,
+				rules: [
+					{
+						id: "rule-1",
+						name: "style-guide",
+						path: "/repo/.clinerules/style-guide.md",
+						kind: "rule",
+						source: "workspace",
+						enabled: false,
+						toggleable: true,
+					},
+				],
+			},
+			changedTypes: ["rules", "bogus"],
+		});
+
+		const result = await runtime.toggleSetting({
+			workspaceRoot: "/repo",
+			type: "rules",
+			id: "rule-1",
+			path: "/repo/.clinerules/style-guide.md",
+			name: "style-guide",
+			enabled: false,
+		});
+
+		expect(fakeCline.settings.toggle).toHaveBeenCalledWith({
+			workspaceRoot: "/repo",
+			type: "rules",
+			id: "rule-1",
+			path: "/repo/.clinerules/style-guide.md",
+			name: "style-guide",
+			enabled: false,
+		});
+		expect(result.changedTypes).toEqual(["rules"]);
+		expect(result.snapshot.rules[0]?.enabled).toBe(false);
+	});
+
+	it("creates a workspace rule through settings.create", async () => {
+		const { runtime } = await createRuntimeHarness();
+		const customDir = mkdtempSync(join(tmpdir(), "cr-settings-create-"));
+		tempDirs.push(customDir);
+
+		const created = await runtime.createSetting({
+			workspaceRoot: customDir,
+			type: "rule",
+			name: "Style guide",
+		});
+
+		expect(created.path).toBe(join(customDir, ".clinerules", "style-guide.md"));
+		expect(existsSync(created.path)).toBe(true);
+		expect(readFileSync(created.path, "utf8")).toBe("# Style guide\n");
+	});
+
+	it("searches session content through the hub command client and maps hits", async () => {
+		const { runtime } = await createRuntimeHarness();
+		const longSnippet = `prefix ${"x".repeat(400)}`;
+		coreMock.nodeHubCommand.mockResolvedValueOnce({
+			version: "v1",
+			ok: true,
+			payload: {
+				hits: [
+					{
+						sessionId: "sess-1",
+						documentId: "doc-1",
+						ordinal: 3,
+						role: "assistant",
+						startedAt: "2024-01-02T03:04:05.000Z",
+						workspaceRoot: "/repo",
+						title: "Fix the failing test",
+						snippet: longSnippet,
+						score: 0.91,
+					},
+					{ documentId: "doc-2", snippet: "missing session" },
+				],
+			},
+		});
+
+		const hits = await runtime.searchSessions({
+			query: "failing",
+			limit: 10,
+			workspaceRoot: "/repo",
+		});
+
+		expect(coreMock.nodeHubCommand).toHaveBeenCalledWith("session.search", {
+			query: "failing",
+			limit: 10,
+			workspaceRoot: "/repo",
+		});
+		expect(coreMock.nodeHubClients[0]?.options).toEqual({
+			url: "ws://127.0.0.1:25463/hub",
+			authToken: "hub-token",
+			clientType: "cline-remote-agent",
+			displayName: "test-display",
+			workspaceRoot: "/repo",
+		});
+		expect(coreMock.nodeHubClients[0]?.connect).toHaveBeenCalledTimes(1);
+		expect(hits).toEqual([
+			{
+				sessionId: "sess-1",
+				title: "Fix the failing test",
+				workspaceRoot: "/repo",
+				snippet: `${longSnippet.slice(0, 299).trimEnd()}…`,
+				role: "assistant",
+				ordinal: 3,
+				startedAt: "2024-01-02T03:04:05.000Z",
+				score: 0.91,
+			},
+		]);
+		expect(hits[0]?.snippet.length).toBe(300);
+		expect(hits[0]).not.toHaveProperty("documentId");
+
+		// The lazily-attached command client is reused across searches.
+		coreMock.nodeHubCommand.mockResolvedValueOnce({
+			version: "v1",
+			ok: true,
+			payload: { hits: [] },
+		});
+		await expect(runtime.searchSessions({ query: "again" })).resolves.toEqual([]);
+		expect(coreMock.nodeHubClients).toHaveLength(1);
+		expect(coreMock.nodeHubClients[0]?.connect).toHaveBeenCalledTimes(1);
+		expect(coreMock.nodeHubCommand).toHaveBeenLastCalledWith("session.search", {
+			query: "again",
+		});
+	});
+
+	it("surfaces hub search failures as rpc_failed search unavailable", async () => {
+		const { runtime } = await createRuntimeHarness();
+		coreMock.nodeHubCommand.mockRejectedValueOnce(new Error("Unknown command: session.search"));
+		await expect(runtime.searchSessions({ query: "anything" })).rejects.toMatchObject({
+			name: "ProtocolError",
+			code: "rpc_failed",
+			message: "Session search unavailable on this hub.",
+		});
 	});
 
 	it("resolves built-in slash commands for new and existing sessions", async () => {
@@ -1415,5 +3051,109 @@ describe("ClineHubRuntime workspaces, file index and slash commands", () => {
 				event: { type: "turn.error", message: expect.stringContaining("Add a message after /act") },
 			},
 		]);
+	});
+
+	it("passes pluginIssues from the session start result through to the caller", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness();
+		fakeCline.start.mockResolvedValueOnce({
+			sessionId: "sess-plugin",
+			pluginIssues: [
+				{
+					name: "broken",
+					pluginPath: "/plugins/broken",
+					state: "failed",
+					reason: "error",
+					lastError: {
+						phase: "setup",
+						message: "boom",
+						pluginPath: "/plugins/broken",
+						timestamp: 1,
+					},
+				},
+			],
+		});
+
+		const started = await runtime.startSession(
+			{ prompt: "hi", mode: "act", providerId: "anthropic", modelId: "m" },
+			{ notify: vi.fn() },
+		);
+		expect(started).toEqual({
+			sessionId: "sess-plugin",
+			pluginIssues: [{ plugin: "broken", reason: "boom" }],
+		});
+
+		// A clean start omits pluginIssues entirely.
+		const clean = await runtime.startSession(
+			{ prompt: "hi again", mode: "act", providerId: "anthropic", modelId: "m" },
+			{ notify: vi.fn() },
+		);
+		expect(clean).toEqual({ sessionId: "sess-1" });
+	});
+
+	it("lists and reloads plugins through the hub command client", async () => {
+		const { runtime } = await createRuntimeHarness();
+		coreMock.nodeHubCommand.mockResolvedValueOnce({
+			version: "v1",
+			ok: true,
+			payload: {
+				plugins: [
+					{ name: "example", pluginPath: "/plugins/example/index.js", state: "ready" },
+					{ name: "off", state: "disabled" },
+				],
+			},
+		});
+		await expect(runtime.listPlugins()).resolves.toEqual([
+			{ name: "example", status: "ready", path: "/plugins/example/index.js" },
+			{ name: "off", status: "disabled" },
+		]);
+		expect(coreMock.nodeHubCommand).toHaveBeenCalledWith("plugins.list", {});
+
+		coreMock.nodeHubCommand.mockResolvedValueOnce({
+			version: "v1",
+			ok: true,
+			payload: {
+				plugins: [{ name: "example", state: "failed", lastError: { message: "bad" } }],
+			},
+		});
+		await expect(runtime.reloadPlugins("example")).resolves.toEqual([
+			{ name: "example", status: "error", error: "bad" },
+		]);
+		expect(coreMock.nodeHubCommand).toHaveBeenLastCalledWith("plugins.reload", {
+			plugin: "example",
+		});
+	});
+
+	it("lists plugin slash commands and runs a command through cline.pluginCommands", async () => {
+		const { runtime, fakeCline } = await createRuntimeHarness();
+		fakeCline.pluginCommands.list.mockResolvedValueOnce({
+			status: "ready",
+			commands: [{ name: "check", description: "Run checks" }, { name: "release" }],
+		});
+		await expect(runtime.pluginCommands("/repo", "sess-1")).resolves.toEqual({
+			status: "ready",
+			commands: [{ name: "check", description: "Run checks" }, { name: "release" }],
+		});
+		expect(fakeCline.pluginCommands.list).toHaveBeenCalledWith({
+			workspacePath: "/repo",
+			sessionId: "sess-1",
+		});
+
+		fakeCline.pluginCommands.run.mockResolvedValueOnce({
+			reply: "All checks passed.",
+			submitPrompt: "Next step",
+		});
+		await expect(
+			runtime.runPluginCommand({ workspaceRoot: "/repo", sessionId: "sess-1", prompt: "/check" }),
+		).resolves.toEqual({ reply: "All checks passed.", submitPrompt: "Next step" });
+		expect(fakeCline.pluginCommands.run).toHaveBeenCalledWith({
+			workspacePath: "/repo",
+			sessionId: "sess-1",
+			prompt: "/check",
+		});
+
+		fakeCline.pluginCommands.run.mockResolvedValueOnce(undefined);
+		await expect(
+			runtime.runPluginCommand({ workspaceRoot: "/repo", prompt: "/noop" }),
+		).resolves.toEqual({});
 	});
 });

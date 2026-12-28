@@ -5,6 +5,7 @@ import {
 	filterSlashCompletions,
 	findMentionQuery,
 	findSlashQuery,
+	mergeSlashCompletions,
 } from "./mention";
 
 describe("composer completions", () => {
@@ -48,5 +49,49 @@ describe("composer completions", () => {
 		expect(
 			filterSlashCompletions("PLAN", BUILTIN_SLASH_COMPLETIONS).map((item) => item.name),
 		).toEqual(["deep-planning", "plan"]);
+	});
+
+	it("merges built-ins, workspace commands and plugin commands in order", () => {
+		const merged = mergeSlashCompletions(
+			[
+				{ name: "release-notes", kind: "workflow", description: "Draft notes" },
+				{ name: "unity-pipeline", kind: "skill" },
+			],
+			[
+				{ name: "check", description: "Run checks" },
+				{ name: "plan", description: "Plugin plan command" },
+			],
+		);
+		expect(merged.map((item) => `${item.kind}:${item.name}`)).toEqual([
+			"builtin:deep-planning",
+			"builtin:plan",
+			"builtin:act",
+			"workflow:release-notes",
+			"skill:unity-pipeline",
+			"plugin:check",
+			"plugin:plan",
+		]);
+		expect(merged.find((item) => item.name === "check")).toEqual({
+			name: "check",
+			kind: "plugin",
+			description: "Run checks",
+		});
+		expect(merged.find((item) => item.name === "unity-pipeline")).toEqual({
+			name: "unity-pipeline",
+			kind: "skill",
+		});
+	});
+
+	it("filters plugin commands alongside built-ins and workspace commands", () => {
+		const merged = mergeSlashCompletions(
+			[{ name: "release-notes", kind: "workflow" }],
+			[{ name: "check", description: "Run checks" }, { name: "changelog" }],
+		);
+		expect(filterSlashCompletions("ch", merged).map((item) => `${item.kind}:${item.name}`)).toEqual(
+			["plugin:check", "plugin:changelog"],
+		);
+		expect(
+			filterSlashCompletions("plan", merged).map((item) => `${item.kind}:${item.name}`),
+		).toEqual(["builtin:deep-planning", "builtin:plan"]);
 	});
 });

@@ -134,6 +134,23 @@ describe("chat-reducer", () => {
 		expect(state.messages[0]?.text).toContain("image/png");
 	});
 
+	it("renders compaction_summary notices as a meta divider message", () => {
+		const state = run([
+			{
+				type: "notice",
+				text: "Context compacted — 42 messages summarized",
+				kind: "compaction_summary",
+			},
+		]);
+		expect(state.statusLine).toBeUndefined();
+		expect(state.messages).toHaveLength(1);
+		expect(state.messages[0]).toMatchObject({
+			role: "meta",
+			text: "Context compacted — 42 messages summarized",
+			kind: "compaction_summary",
+		});
+	});
+
 	it("tracks the status line via notice and clears it on turn.done", () => {
 		const noticed = run([{ type: "notice", text: "Retrying" }]);
 		expect(noticed.statusLine).toBe("Retrying");
@@ -229,6 +246,123 @@ describe("chat-reducer", () => {
 		expect(replaced.streaming).toBe(false);
 	});
 
+	it("replaces the pending-prompt queue from pending.prompts snapshots", () => {
+		const queued = applyChatEvent(emptyChatState(), {
+			type: "pending.prompts",
+			prompts: [
+				{ promptId: "pp_1", prompt: "First follow-up", delivery: "queue" },
+				{ promptId: "pp_2", prompt: "Second follow-up", delivery: "steer" },
+			],
+		});
+		expect(queued.pendingPrompts).toHaveLength(2);
+		expect(queued.pendingPrompts[0]).toEqual({
+			promptId: "pp_1",
+			prompt: "First follow-up",
+			delivery: "queue",
+		});
+
+		const replaced = applyChatEvent(queued, {
+			type: "pending.prompts",
+			prompts: [{ promptId: "pp_2", prompt: "Second follow-up", delivery: "queue" }],
+		});
+		expect(replaced.pendingPrompts.map((item) => item.promptId)).toEqual(["pp_2"]);
+
+		const drained = applyChatEvent(replaced, { type: "pending.prompts", prompts: [] });
+		expect(drained.pendingPrompts).toEqual([]);
+	});
+
+	it("replaces the optimistic user message when a queued prompt is submitted", () => {
+		const initial: ChatState = {
+			...emptyChatState(),
+			messages: [
+				{ id: "u0", role: "user", text: "earlier" },
+				{ id: "local_1_user", role: "user", text: "Also run tests" },
+				{ id: "a1", role: "assistant", text: "working on it" },
+			],
+		};
+		const submitted = applyChatEvent(initial, {
+			type: "message.upsert",
+			message: {
+				id: "pending-pp_1",
+				role: "user",
+				text: "Also run tests",
+				createdAt: 1_700_000_000_000,
+			},
+		});
+		expect(submitted.messages).toHaveLength(3);
+		expect(submitted.messages[1]).toEqual({
+			id: "pending-pp_1",
+			role: "user",
+			text: "Also run tests",
+			createdAt: 1_700_000_000_000,
+		});
+		expect(submitted.messages.some((message) => message.id === "local_1_user")).toBe(false);
+
+		// A submitted user message with no optimistic match is appended normally.
+		const appended = applyChatEvent(initial, {
+			type: "message.upsert",
+			message: { id: "pending-pp_2", role: "user", text: "And lint" },
+		});
+		expect(appended.messages).toHaveLength(4);
+		expect(appended.messages[3]?.id).toBe("pending-pp_2");
+	});
+
+	it("tracks subagent/team attribution on tool events", () => {
+		const started = run([
+			running,
+			{
+				type: "tool.started",
+				toolCallId: "call_sub",
+				toolName: "read_file",
+				input: { path: "a.ts" },
+				agentId: "researcher",
+				teamRole: "teammate",
+			},
+		]);
+		expect(started.messages[0]?.toolEvents?.[0]).toMatchObject({
+			agentId: "researcher",
+			teamRole: "teammate",
+		});
+
+		const completed = applyChatEvent(started, {
+			type: "tool.completed",
+			toolCallId: "call_sub",
+			toolName: "read_file",
+			status: "completed",
+			output: { content: "hi" },
+			agentId: "researcher",
+			teamRole: "teammate",
+		});
+		expect(completed.messages[0]?.toolEvents?.[0]).toMatchObject({
+			agentId: "researcher",
+			teamRole: "teammate",
+			state: "output-available",
+		});
+	});
+
+	it("sets the team banner state on team.progress and clears it on turn.done", () => {
+		const summary = {
+			teamName: "cline-remote",
+			members: { total: 3, leadCount: 1, teammateCount: 2 },
+			tasks: { total: 4, blockedTaskIds: [], readyTaskIds: [], completionPct: 50 },
+		};
+		const updated = applyChatEvent(emptyChatState(), {
+			type: "team.progress",
+			teamName: "cline-remote",
+			lifecycle: { teamName: "cline-remote", eventType: "task_completed", ts: "t" },
+			summary,
+		});
+		expect(updated.team).toMatchObject({
+			teamName: "cline-remote",
+			summary,
+			lifecycle: { teamName: "cline-remote", eventType: "task_completed", ts: "t" },
+		});
+		expect(typeof updated.team?.updatedAt).toBe("number");
+
+		const cleared = applyChatEvent(updated, { type: "turn.done" });
+		expect(cleared.team).toBeUndefined();
+	});
+
 	it("does not mutate the input state or its messages", () => {
 		const message: ChatMessage = {
 			id: "m1",
@@ -237,7 +371,7 @@ describe("chat-reducer", () => {
 			reasoning: "r",
 			toolEvents: [{ id: "t1", toolCallId: "call_1", name: "x", state: "input-available" }],
 		};
-		const initial: ChatState = { messages: [message], streaming: true };
+		const initial: ChatState = { ...emptyChatState(), messages: [message], streaming: true };
 		const before = JSON.stringify(initial);
 
 		const next = applyChatEvent(initial, { type: "assistant.delta", text: "b" });

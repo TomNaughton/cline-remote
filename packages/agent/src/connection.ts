@@ -40,6 +40,7 @@ export interface AgentConnectionBackoff {
 }
 
 export interface AgentConnectionClientConfig {
+	onStatus?: (connected: boolean, code?: number) => void;
 	/** Relay base URL normalized to `ws:`/`wss:` (an `http(s)://` URL is also accepted). */
 	server: string;
 	/** Pairing token (`crp_…`), sent as `Authorization: Bearer` on the upgrade request. */
@@ -309,6 +310,7 @@ export class AgentConnectionClient {
 					}
 					welcomed = true;
 					this.socketConnected = true;
+					this.config.onStatus?.(true);
 					this.attempt = 0;
 					this.lastInboundAt = this.now();
 					this.lastHeartbeatAt = this.now();
@@ -357,7 +359,7 @@ export class AgentConnectionClient {
 		this.rpcHandlers.add(handler);
 	}
 
-	/** Registers a listener for `approval.response`, `bye` and `pong` frames. */
+	/** Registers a listener for `approval.response`, `question.response`, `bye` and `pong` frames. */
 	onFrame(handler: FrameHandler): void {
 		this.frameHandlers.add(handler);
 	}
@@ -481,6 +483,7 @@ export class AgentConnectionClient {
 				void this.handleRpc(socket, frame);
 				return;
 			case "approval.response":
+			case "question.response":
 			case "bye":
 			case "pong":
 				this.notifyFrameHandlers(frame);
@@ -626,6 +629,7 @@ export class AgentConnectionClient {
 	private handleLostConnection(code: number, reason: string): void {
 		this.stopKeepalive();
 		if (this.stopped) return;
+		this.config.onStatus?.(false, code);
 		const exitCode = fatalExitCodeForClose(code);
 		if (exitCode !== undefined) {
 			const message = this.describeClose(code, reason);

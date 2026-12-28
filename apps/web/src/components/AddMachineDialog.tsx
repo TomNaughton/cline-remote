@@ -67,10 +67,17 @@ interface DialogFrameProps {
 	title: string;
 	onClose: () => void;
 	children: ReactNode;
+	/** Tailwind max-width class for the dialog panel; defaults to `max-w-lg`. */
+	maxWidthClass?: string;
 }
 
 /** Centered modal frame (backdrop click / Esc close, focus-trapped while open). */
-export function DialogFrame({ title, onClose, children }: DialogFrameProps) {
+export function DialogFrame({
+	title,
+	onClose,
+	children,
+	maxWidthClass = "max-w-lg",
+}: DialogFrameProps) {
 	const dialogRef = useRef<HTMLDivElement>(null);
 	useFocusTrap(true, dialogRef, onClose);
 
@@ -89,7 +96,7 @@ export function DialogFrame({ title, onClose, children }: DialogFrameProps) {
 				aria-modal="true"
 				aria-label={title}
 				tabIndex={-1}
-				className="relative z-10 flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-slate-800 bg-slate-900 shadow-2xl outline-none"
+				className={`relative z-10 flex max-h-[90vh] w-full ${maxWidthClass} flex-col overflow-hidden rounded-xl border border-slate-800 bg-slate-900 shadow-2xl outline-none`}
 			>
 				<div className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
 					<h3 className="text-sm font-semibold text-slate-100">{title}</h3>

@@ -1,5 +1,7 @@
 import type { WorkspaceDirsResult } from "@cline-remote/protocol";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { copyWithFeedback } from "../lib/clipboard";
+import { openContextMenuFromEvent } from "../lib/context-menu";
 import { useAppStore } from "../lib/store";
 import { buildBreadcrumbs } from "../lib/workspace-browse";
 import { DialogFrame } from "./AddMachineDialog";
@@ -43,6 +45,7 @@ export function WorkspaceBrowserDialog({
 	onSelect,
 }: WorkspaceBrowserDialogProps) {
 	const listWorkspaceDirs = useAppStore((state) => state.actions.listWorkspaceDirs);
+	const pushToast = useAppStore((state) => state.actions.pushToast);
 	const [listing, setListing] = useState<WorkspaceDirsResult | undefined>(undefined);
 	const [loading, setLoading] = useState(false);
 	const [error, setError] = useState<string | undefined>(undefined);
@@ -159,6 +162,20 @@ export function WorkspaceBrowserDialog({
 									<button
 										type="button"
 										onClick={() => void navigate(entry.path)}
+										onContextMenu={(event) =>
+											openContextMenuFromEvent(
+												event,
+												[
+													{
+														type: "item",
+														id: "copy-folder",
+														label: "Copy folder path",
+														onSelect: () => copyWithFeedback(entry.path, "folder path", pushToast),
+													},
+												],
+												{ ariaLabel: `Folder ${entry.name} actions` },
+											)
+										}
 										className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm text-slate-200 hover:bg-slate-800 pointer-coarse:min-h-11"
 									>
 										<FolderIcon />

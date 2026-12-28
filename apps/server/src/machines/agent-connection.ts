@@ -182,6 +182,21 @@ export class AgentConnection {
 		});
 	}
 
+	sendQuestionResponse(
+		questionId: string,
+		sessionId: string,
+		answer: string,
+		answeredBy?: string,
+	): void {
+		this.sendFrame({
+			t: "question.response",
+			questionId,
+			sessionId,
+			answer,
+			...(answeredBy !== undefined ? { answeredBy } : {}),
+		});
+	}
+
 	sendPing(ts: number): void {
 		this.sendFrame({ t: "ping", ts });
 	}

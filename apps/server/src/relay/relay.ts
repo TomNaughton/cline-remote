@@ -5,18 +5,23 @@ import {
 	type AgentRpcResult,
 	type AgentToServerFrame,
 	type ApprovalRequestView,
+	type AuthUser,
 	BROWSER_ALLOWED_METHODS,
 	type BrowserToServerFrame,
 	type MachineView,
 	ProtocolError,
+	type QuestionRequestView,
 	type ServerToBrowserFrame,
 	validateRpcParams,
 } from "@cline-remote/protocol";
 import type WebSocket from "ws";
+import { canRespond, canUseRpc } from "../auth/permissions.js";
 import type { AuditRepo } from "../db/audit-repo.js";
 import type { Logger } from "../log.js";
+import type { PushPayload, PushSendOptions } from "../push/push-service.js";
 import type { ApprovalStore, PendingApproval } from "./approval-store.js";
 import type { EventBuffer } from "./event-buffer.js";
+import { type PendingQuestion, QuestionStore } from "./question-store.js";
 
 /** Subscription key for every session on a machine (`sub:<machineId>`). */
 export function machineSubKey(machineId: string): string {
@@ -44,7 +49,7 @@ export function isSubscribed(
 /** A single connected browser socket as seen by the relay. */
 export interface BrowserClient {
 	readonly id: string;
-	readonly user: { name: string };
+	readonly user: AuthUser;
 	readonly socket: WebSocket;
 	/** Subscription keys (`sub:<machineId>` / `sub:<machineId>:<sessionId>`). */
 	readonly subscriptions: Set<string>;
@@ -63,6 +68,12 @@ export interface RelayAgentConnection {
 		opts?: { onError?: (error: ProtocolError) => void },
 	): void;
 	sendApprovalResponse(approvalId: string, approved: boolean, reason?: string): void;
+	sendQuestionResponse?(
+		questionId: string,
+		sessionId: string,
+		answer: string,
+		answeredBy?: string,
+	): void;
 }
 
 /** The subset of `MachineRegistry` the relay needs. */
@@ -78,10 +89,14 @@ export interface RelayDeps {
 	registry: RelayRegistry;
 	buffer: EventBuffer;
 	approvals: ApprovalStore;
+	/** Pending `ask_question` requests; a private store is created when omitted. */
+	questions?: QuestionStore;
 	audit: AuditRepo;
 	logger: Logger;
 	approvalTimeoutMs: number;
 	now?: () => number;
+	/** Optional Web Push hook: fired for approval requests and finished turns. */
+	push?: (payload: PushPayload, options?: PushSendOptions) => void;
 }
 
 type BrowserFrame<T extends BrowserToServerFrame["t"]> = Extract<BrowserToServerFrame, { t: T }>;
@@ -90,10 +105,28 @@ type BrowserFrame<T extends BrowserToServerFrame["t"]> = Extract<BrowserToServer
 const AUDITED_COMMANDS: ReadonlySet<AgentRpcMethod> = new Set<AgentRpcMethod>([
 	"sessions.create",
 	"sessions.send",
+	"workspace.createWorktree",
+	"workspace.removeWorktree",
 	"sessions.abort",
 	"sessions.stop",
 	"sessions.delete",
 	"sessions.updateMetadata",
+	"sessions.update",
+	"sessions.fork",
+	"sessions.restoreCheckpoint",
+	"settings.toggle",
+	"settings.create",
+	"mcp.upsert",
+	"mcp.setDisabled",
+	"mcp.delete",
+	"mcp.install",
+	"mcp.oauthStart",
+	"mcp.oauthCancel",
+	"schedules.create",
+	"schedules.update",
+	"schedules.delete",
+	"schedules.setEnabled",
+	"schedules.trigger",
 ]);
 
 /**
@@ -116,9 +149,11 @@ export class Relay {
 	private readonly unsubscribeRegistry = new Map<BrowserClient, () => void>();
 	/** Last agent-supplied `seq` per machine+session for the *current* agent connection epoch. */
 	private readonly agentLastSeq = new Map<string, number>();
+	private readonly questions: QuestionStore;
 	private readonly now: () => number;
 
 	constructor(private readonly deps: RelayDeps) {
+		this.questions = deps.questions ?? new QuestionStore(deps.now);
 		this.now = deps.now ?? Date.now;
 	}
 
@@ -184,6 +219,9 @@ export class Relay {
 			case "approval.respond":
 				this.handleApprovalRespond(client, frame);
 				return;
+			case "question.respond":
+				this.handleQuestionRespond(client, frame);
+				return;
 			case "ping":
 				client.send({ t: "pong", ts: frame.ts });
 				return;
@@ -201,6 +239,9 @@ export class Relay {
 				return;
 			case "approval.resolved":
 				this.handleAgentApprovalResolved(machineId, frame);
+				return;
+			case "question.request":
+				this.handleQuestionRequested(machineId, frame);
 				return;
 			default:
 				return;
@@ -234,6 +275,25 @@ export class Relay {
 				detail: { approvalId: pending.approvalId, reason: "Agent disconnected.", cause: reason },
 			});
 		}
+		const questions = this.questions.resolveAllForMachine(machineId);
+		for (const pending of questions) {
+			this.broadcast(
+				{
+					t: "question.resolved",
+					machineId,
+					questionId: pending.questionId,
+					sessionId: pending.sessionId,
+				},
+				(c) => c.subscribed(machineId, pending.sessionId),
+			);
+			this.deps.audit.append({
+				actor: "system",
+				machineId,
+				sessionId: pending.sessionId,
+				action: "question.expired",
+				detail: { questionId: pending.questionId, reason: "Agent disconnected.", cause: reason },
+			});
+		}
 	}
 
 	private handleSubscribe(client: BrowserClient, frame: BrowserFrame<"subscribe">): void {
@@ -263,6 +323,9 @@ export class Relay {
 		// Re-send still-pending approvals for the scope so a reconnecting browser sees them.
 		for (const pending of this.deps.approvals.pendingFor(machineId, sessionId)) {
 			client.send(this.approvalRequestedFrame(pending));
+		}
+		for (const pending of this.questions.pendingFor(machineId, sessionId)) {
+			client.send(this.questionRequestedFrame(pending));
 		}
 	}
 
@@ -294,6 +357,17 @@ export class Relay {
 			return;
 		}
 
+		if (!canUseRpc(client.user.role, method)) {
+			this.deps.audit.append({
+				actor: client.user.username,
+				machineId,
+				action: "auth.forbidden",
+				detail: { method, role: client.user.role },
+			});
+			replyError("forbidden", `Your role (${client.user.role}) may not run ${method}.`);
+			return;
+		}
+
 		let validated: unknown;
 		try {
 			validated = validateRpcParams(method, params);
@@ -316,7 +390,7 @@ export class Relay {
 			typeof validated === "object" && validated !== null ? validated : {}
 		) as Record<string, unknown>;
 		let sessionId = typeof paramsObject.sessionId === "string" ? paramsObject.sessionId : undefined;
-		const actor = client.user.name;
+		const actor = client.user.username;
 		const shouldAudit = AUDITED_COMMANDS.has(method);
 		const spec = AGENT_RPC[method];
 
@@ -361,7 +435,12 @@ export class Relay {
 				string,
 				unknown
 			>;
-			if (method === "sessions.create" && typeof resultObject.sessionId === "string") {
+			if (
+				(method === "sessions.create" ||
+					method === "sessions.restoreCheckpoint" ||
+					method === "sessions.fork") &&
+				typeof resultObject.sessionId === "string"
+			) {
 				sessionId = resultObject.sessionId;
 			}
 			if (shouldAudit) {
@@ -414,6 +493,43 @@ export class Relay {
 		this.broadcast({ t: "session.event", machineId, sessionId, seq: nextSeq, event }, (c) =>
 			c.subscribed(machineId, sessionId),
 		);
+		if (event.type === "turn.done" || event.type === "turn.error") {
+			this.notifyTurnFinished(
+				machineId,
+				sessionId,
+				event.type,
+				event.type === "turn.error" ? event.message : undefined,
+			);
+		}
+	}
+
+	/** Resolves a machine's display name for notification payloads (falls back to its id). */
+	private machineName(machineId: string): string {
+		const view = this.deps.registry.listViews().find((machine) => machine.id === machineId);
+		return view?.name ?? machineId;
+	}
+
+	/**
+	 * Web Push for a completed/failed turn. Only subscriptions that opted into
+	 * `notify_on_done` receive it; the payload carries ids/names plus the error text (if any).
+	 */
+	private notifyTurnFinished(
+		machineId: string,
+		sessionId: string,
+		kind: "turn.done" | "turn.error",
+		text?: string,
+	): void {
+		const trimmed = text?.trim();
+		this.deps.push?.(
+			{
+				kind,
+				machineId,
+				machineName: this.machineName(machineId),
+				sessionId,
+				...(trimmed !== undefined && trimmed.length > 0 ? { text: trimmed.slice(0, 200) } : {}),
+			},
+			{ requireNotifyOnDone: true },
+		);
 	}
 
 	private handleApprovalRequested(
@@ -447,6 +563,18 @@ export class Relay {
 			action: "approval.requested",
 			detail: { approvalId: frame.approvalId, toolName: request.toolName },
 		});
+		// Notify every subscribed device; approval details (tool input) never leave the app.
+		this.deps.push?.(
+			{
+				kind: "approval",
+				machineId,
+				machineName: this.machineName(machineId),
+				sessionId: frame.sessionId,
+				approvalId: frame.approvalId,
+				text: `${request.toolName} wants to run`,
+			},
+			{ ttlSec: 600 },
+		);
 	}
 
 	private handleApprovalExpired(pending: PendingApproval): void {
@@ -477,6 +605,20 @@ export class Relay {
 		client: BrowserClient,
 		frame: BrowserFrame<"approval.respond">,
 	): void {
+		if (!canRespond(client.user.role)) {
+			this.deps.audit.append({
+				actor: client.user.username,
+				machineId: frame.machineId,
+				action: "auth.forbidden",
+				detail: { method: "approval.respond", role: client.user.role },
+			});
+			client.send({
+				t: "error",
+				code: "forbidden",
+				message: `Your role (${client.user.role}) may not respond to approvals.`,
+			});
+			return;
+		}
 		const { machineId, approvalId, approved, reason } = frame;
 		const pending = this.deps.approvals.get(approvalId);
 		if (!pending) {
@@ -524,7 +666,7 @@ export class Relay {
 			(c) => c.subscribed(machineId, resolved.sessionId),
 		);
 		this.deps.audit.append({
-			actor: client.user.name,
+			actor: client.user.username,
 			machineId,
 			sessionId: resolved.sessionId,
 			action: approved ? "approval.approved" : "approval.rejected",
@@ -569,6 +711,125 @@ export class Relay {
 			approvalId: pending.approvalId,
 			sessionId: pending.sessionId,
 			request: pending.request,
+			requestedAt: pending.requestedAt,
+			expiresAt: pending.expiresAt,
+		};
+	}
+
+	private handleQuestionRequested(
+		machineId: string,
+		frame: Extract<AgentToServerFrame, { t: "question.request" }>,
+	): void {
+		const now = this.now();
+		const request: QuestionRequestView = {
+			questionId: frame.questionId,
+			sessionId: frame.sessionId,
+			question: frame.question,
+			options: [...frame.options],
+			requestedAt: now,
+			expiresAt: now + this.deps.approvalTimeoutMs,
+		};
+		const pending = this.questions.add(
+			{
+				questionId: frame.questionId,
+				machineId,
+				sessionId: frame.sessionId,
+				request,
+				requestedAt: request.requestedAt,
+				expiresAt: request.expiresAt,
+			},
+			(expired) => this.handleQuestionExpired(expired),
+		);
+		this.broadcast(this.questionRequestedFrame(pending), (c) =>
+			c.subscribed(machineId, frame.sessionId),
+		);
+		this.deps.audit.append({
+			actor: "agent",
+			machineId,
+			sessionId: frame.sessionId,
+			action: "question.requested",
+			detail: { questionId: frame.questionId, optionCount: frame.options.length },
+		});
+	}
+
+	private handleQuestionExpired(pending: PendingQuestion): void {
+		const connection = this.deps.registry.getConnection(pending.machineId);
+		if (connection?.isOpen) {
+			connection.sendQuestionResponse?.(pending.questionId, pending.sessionId, "");
+		}
+		this.broadcast(
+			{
+				t: "question.resolved",
+				machineId: pending.machineId,
+				questionId: pending.questionId,
+				sessionId: pending.sessionId,
+			},
+			(c) => c.subscribed(pending.machineId, pending.sessionId),
+		);
+		this.deps.audit.append({
+			actor: "system",
+			machineId: pending.machineId,
+			sessionId: pending.sessionId,
+			action: "question.expired",
+			detail: { questionId: pending.questionId },
+		});
+	}
+
+	private handleQuestionRespond(
+		client: BrowserClient,
+		frame: BrowserFrame<"question.respond">,
+	): void {
+		if (!canRespond(client.user.role)) {
+			this.deps.audit.append({
+				actor: client.user.username,
+				machineId: frame.machineId,
+				action: "auth.forbidden",
+				detail: { method: "question.respond", role: client.user.role },
+			});
+			client.send({
+				t: "error",
+				code: "forbidden",
+				message: `Your role (${client.user.role}) may not answer questions.`,
+			});
+			return;
+		}
+		const { machineId, questionId, answer } = frame;
+		const pending = this.questions.get(questionId);
+		if (!pending) return;
+		if (pending.machineId !== machineId) return;
+		const resolved = this.questions.resolve(questionId);
+		if (!resolved) return;
+
+		const connection = this.deps.registry.getConnection(machineId);
+		if (connection?.isOpen) {
+			connection.sendQuestionResponse?.(questionId, resolved.sessionId, answer, client.id);
+		}
+		this.broadcast(
+			{
+				t: "question.resolved",
+				machineId,
+				questionId,
+				sessionId: resolved.sessionId,
+			},
+			(c) => c.subscribed(machineId, resolved.sessionId),
+		);
+		this.deps.audit.append({
+			actor: client.user.username,
+			machineId,
+			sessionId: resolved.sessionId,
+			action: "question.answered",
+			detail: { questionId, answeredBy: client.id },
+		});
+	}
+
+	private questionRequestedFrame(pending: PendingQuestion): ServerToBrowserFrame {
+		return {
+			t: "question.requested",
+			machineId: pending.machineId,
+			questionId: pending.questionId,
+			sessionId: pending.sessionId,
+			question: pending.request.question,
+			options: pending.request.options,
 			requestedAt: pending.requestedAt,
 			expiresAt: pending.expiresAt,
 		};

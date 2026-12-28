@@ -1,10 +1,10 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { HttpError } from "../api/http";
+import { api, HttpError } from "../api/http";
 import { useAppStore } from "../lib/store";
 
 function loginErrorMessage(error: unknown): string {
 	if (error instanceof HttpError) {
-		if (error.status === 401) return "Incorrect password";
+		if (error.status === 401) return "Incorrect username or password";
 		if (error.status === 429) {
 			return error.retryAfterSec !== undefined
 				? `Too many attempts — try again in ${error.retryAfterSec}s`
@@ -17,22 +17,43 @@ function loginErrorMessage(error: unknown): string {
 
 export function LoginView() {
 	const login = useAppStore((state) => state.actions.login);
+	const [username, setUsername] = useState("");
 	const [password, setPassword] = useState("");
 	const [error, setError] = useState<string | undefined>(undefined);
 	const [pending, setPending] = useState(false);
-	const inputRef = useRef<HTMLInputElement>(null);
+	const userRef = useRef<HTMLInputElement>(null);
+	const passwordRef = useRef<HTMLInputElement>(null);
 
+	// Single-user bootstrap installs prefill `admin` and focus the password field.
 	useEffect(() => {
-		inputRef.current?.focus();
+		let cancelled = false;
+		api.authMode().then(
+			(mode) => {
+				if (cancelled) return;
+				if (mode.bootstrap) {
+					setUsername("admin");
+					passwordRef.current?.focus();
+				} else {
+					userRef.current?.focus();
+				}
+			},
+			() => {
+				if (!cancelled) userRef.current?.focus();
+			},
+		);
+		return () => {
+			cancelled = true;
+		};
 	}, []);
 
 	const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
 		event.preventDefault();
-		if (pending || password.length === 0) return;
+		const trimmedUsername = username.trim();
+		if (pending || trimmedUsername.length === 0 || password.length === 0) return;
 		setPending(true);
 		setError(undefined);
 		try {
-			await login(password);
+			await login(trimmedUsername, password);
 		} catch (err) {
 			setError(loginErrorMessage(err));
 			setPending(false);
@@ -49,18 +70,33 @@ export function LoginView() {
 					<h1 className="text-xl font-semibold tracking-tight">Cline Remote</h1>
 					<p className="mt-1 text-sm text-slate-400">Sign in to control your Cline sessions.</p>
 				</div>
-				<label htmlFor="admin-password" className="block text-sm font-medium text-slate-300">
-					Admin password
+				<label htmlFor="login-username" className="block text-sm font-medium text-slate-300">
+					Username
 				</label>
 				<input
-					id="admin-password"
-					ref={inputRef}
+					id="login-username"
+					ref={userRef}
+					type="text"
+					autoComplete="username"
+					autoCapitalize="none"
+					spellCheck={false}
+					value={username}
+					onChange={(event) => setUsername(event.target.value)}
+					disabled={pending}
+					placeholder="admin"
+					className="mt-2 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:border-sky-500 focus:ring-2 focus:ring-sky-500/30 disabled:opacity-60 pointer-coarse:min-h-11"
+				/>
+				<label htmlFor="login-password" className="mt-4 block text-sm font-medium text-slate-300">
+					Password
+				</label>
+				<input
+					id="login-password"
+					ref={passwordRef}
 					type="password"
 					autoComplete="current-password"
 					value={password}
 					onChange={(event) => setPassword(event.target.value)}
 					disabled={pending}
-					placeholder="Enter CLINE_REMOTE_ADMIN_PASSWORD"
 					className="mt-2 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:border-sky-500 focus:ring-2 focus:ring-sky-500/30 disabled:opacity-60 pointer-coarse:min-h-11"
 				/>
 				{error !== undefined && (
@@ -73,7 +109,7 @@ export function LoginView() {
 				)}
 				<button
 					type="submit"
-					disabled={pending || password.length === 0}
+					disabled={pending || username.trim().length === 0 || password.length === 0}
 					className="mt-5 w-full rounded-lg bg-sky-600 px-3 py-2 text-sm font-semibold text-white transition hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-50 pointer-coarse:min-h-11"
 				>
 					{pending ? "Signing in…" : "Sign in"}

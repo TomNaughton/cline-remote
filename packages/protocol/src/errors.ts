@@ -13,7 +13,12 @@ export const ERROR_CODES = {
 	approval_expired: "approval_expired",
 	hub_unavailable: "hub_unavailable",
 	not_found: "not_found",
+	already_exists: "already_exists",
+	not_a_git_repo: "not_a_git_repo",
+	invalid_name: "invalid_name",
+	git_failed: "git_failed",
 	rate_limited: "rate_limited",
+	forbidden: "forbidden",
 	internal: "internal",
 } as const;
 export type ErrorCode = keyof typeof ERROR_CODES;

@@ -104,6 +104,140 @@ describe("normalizeCoreSessionEvent", () => {
 		expect(normalizeCoreSessionEvent(teammate)).toBeNull();
 	});
 
+	it("copies teamAgentId/teamRole onto tool events and keeps teammate tool calls", () => {
+		const teammateTool: CoreSessionEvent = {
+			type: "agent_event",
+			payload: {
+				sessionId: "s1",
+				event: {
+					type: "content_start",
+					contentType: "tool",
+					toolCallId: "t_sub",
+					toolName: "read_file",
+					input: { path: "a.ts" },
+				},
+				teamRole: "teammate",
+				teamAgentId: "researcher",
+			},
+		};
+		expect(normalizeCoreSessionEvent(teammateTool)).toEqual({
+			sessionId: "s1",
+			event: {
+				type: "tool.started",
+				toolCallId: "t_sub",
+				toolName: "read_file",
+				input: { path: "a.ts" },
+				agentId: "researcher",
+				teamRole: "teammate",
+			},
+		});
+
+		const leadCompleted: CoreSessionEvent = {
+			type: "agent_event",
+			payload: {
+				sessionId: "s1",
+				event: {
+					type: "content_end",
+					contentType: "tool",
+					toolCallId: "t_lead",
+					toolName: "spawn_agent",
+					output: { ok: true },
+				},
+				teamRole: "lead",
+				teamAgentId: "coordinator",
+			},
+		};
+		expect(normalizeCoreSessionEvent(leadCompleted)).toEqual({
+			sessionId: "s1",
+			event: {
+				type: "tool.completed",
+				toolCallId: "t_lead",
+				toolName: "spawn_agent",
+				status: "completed",
+				output: { ok: true },
+				agentId: "coordinator",
+				teamRole: "lead",
+			},
+		});
+	});
+
+	it("maps team_progress to team.progress with bounded JSON", () => {
+		const progress = {
+			type: "team_progress",
+			payload: {
+				sessionId: "s1",
+				teamName: "cline-remote",
+				lifecycle: {
+					teamName: "cline-remote",
+					sessionId: "s1",
+					eventType: "task_completed",
+					ts: "2026-01-01T00:00:00.000Z",
+				},
+				summary: {
+					teamName: "cline-remote",
+					updatedAt: "2026-01-01T00:00:00.000Z",
+					members: {
+						total: 3,
+						byStatus: { idle: 1, running: 2, stopped: 0 },
+						leadCount: 1,
+						teammateCount: 2,
+					},
+					tasks: {
+						total: 4,
+						byStatus: { pending: 1, in_progress: 1, blocked: 0, completed: 2 },
+						blockedTaskIds: [],
+						readyTaskIds: [],
+						completionPct: 50,
+					},
+				},
+			},
+		} as unknown as CoreSessionEvent;
+		expect(normalizeCoreSessionEvent(progress)).toEqual({
+			sessionId: "s1",
+			event: {
+				type: "team.progress",
+				teamName: "cline-remote",
+				lifecycle: {
+					teamName: "cline-remote",
+					sessionId: "s1",
+					eventType: "task_completed",
+					ts: "2026-01-01T00:00:00.000Z",
+				},
+				summary: {
+					teamName: "cline-remote",
+					updatedAt: "2026-01-01T00:00:00.000Z",
+					members: {
+						total: 3,
+						byStatus: { idle: 1, running: 2, stopped: 0 },
+						leadCount: 1,
+						teammateCount: 2,
+					},
+					tasks: {
+						total: 4,
+						byStatus: { pending: 1, in_progress: 1, blocked: 0, completed: 2 },
+						blockedTaskIds: [],
+						readyTaskIds: [],
+						completionPct: 50,
+					},
+				},
+			},
+		});
+
+		const huge = normalizeCoreSessionEvent({
+			type: "team_progress",
+			payload: {
+				sessionId: "s1",
+				teamName: "cline-remote",
+				lifecycle: { eventType: "tick" },
+				summary: { blob: "x".repeat(40_000) },
+			},
+		} as unknown as CoreSessionEvent);
+		if (huge === null) throw new Error("expected a normalized team.progress event");
+		if (huge.event.type !== "team.progress") throw new Error("expected team.progress");
+		const summary = huge.event.summary as { truncated?: boolean } | undefined;
+		expect(summary?.truncated).toBe(true);
+	});
+
 	it("returns null for unmapped core events and unexpandable agent events", () => {
 		const iteration: CoreSessionEvent = {
 			type: "agent_event",
@@ -116,12 +250,65 @@ describe("normalizeCoreSessionEvent", () => {
 			payload: { sessionId: "s1", hookEventName: "tool_call" },
 		};
 		expect(normalizeCoreSessionEvent(hook)).toBeNull();
+	});
 
-		const pending: CoreSessionEvent = {
+	it("maps pending_prompts to a pending.prompts snapshot", () => {
+		const event: CoreSessionEvent = {
+			type: "pending_prompts",
+			payload: {
+				sessionId: "s1",
+				prompts: [
+					{ id: "pp_1", prompt: "Also run tests", delivery: "queue", attachmentCount: 0 },
+					{ id: "pp_2", prompt: "And lint", delivery: "steer", attachmentCount: 0 },
+				],
+			},
+		};
+		expect(normalizeCoreSessionEvent(event)).toEqual({
+			sessionId: "s1",
+			event: {
+				type: "pending.prompts",
+				prompts: [
+					{ promptId: "pp_1", prompt: "Also run tests", delivery: "queue" },
+					{ promptId: "pp_2", prompt: "And lint", delivery: "steer" },
+				],
+			},
+		});
+
+		const drained: CoreSessionEvent = {
 			type: "pending_prompts",
 			payload: { sessionId: "s1", prompts: [] },
 		};
-		expect(normalizeCoreSessionEvent(pending)).toBeNull();
+		expect(normalizeCoreSessionEvent(drained)).toEqual({
+			sessionId: "s1",
+			event: { type: "pending.prompts", prompts: [] },
+		});
+	});
+
+	it("maps pending_prompt_submitted to a user message upsert with images", () => {
+		const event: CoreSessionEvent = {
+			type: "pending_prompt_submitted",
+			payload: {
+				sessionId: "s1",
+				id: "pp_1",
+				prompt: "Also run tests",
+				delivery: "queue",
+				attachmentCount: 1,
+				userImages: ["data:image/png;base64,AAAA"],
+			},
+		};
+		const normalized = normalizeCoreSessionEvent(event);
+		expect(normalized).toMatchObject({
+			sessionId: "s1",
+			event: {
+				type: "message.upsert",
+				message: {
+					id: "pending-pp_1",
+					role: "user",
+					text: "Also run tests",
+					images: ["data:image/png;base64,AAAA"],
+				},
+			},
+		});
 	});
 });
 
@@ -258,6 +445,50 @@ describe("normalizeAgentEvent", () => {
 		expect(
 			normalizeAgentEvent({ type: "notice", noticeType: "status", message: "Heads up" }),
 		).toEqual([{ type: "notice", text: "Heads up" }]);
+	});
+
+	it("maps compaction-completed notices to compaction_summary dividers", () => {
+		expect(
+			normalizeAgentEvent({
+				type: "notice",
+				noticeType: "status",
+				message: "auto-compacted",
+				reason: "auto_compaction",
+				metadata: {
+					phase: "completed",
+					messagesBefore: 50,
+					messagesAfter: 8,
+					tokensBefore: 140_000,
+					tokensAfter: 22_000,
+				},
+			}),
+		).toEqual([
+			{
+				type: "notice",
+				text: "Context compacted — 42 messages summarized",
+				kind: "compaction_summary",
+			},
+		]);
+
+		expect(
+			normalizeAgentEvent({
+				type: "notice",
+				noticeType: "status",
+				message: "auto-compacting",
+				reason: "auto_compaction",
+				metadata: { phase: "started", messagesBefore: 50 },
+			}),
+		).toEqual([{ type: "notice", text: "auto-compacting" }]);
+
+		expect(
+			normalizeAgentEvent({
+				type: "notice",
+				noticeType: "status",
+				message: "auto-compacted",
+				reason: "auto_compaction",
+				metadata: { phase: "completed" },
+			}),
+		).toEqual([{ type: "notice", text: "Context compacted", kind: "compaction_summary" }]);
 	});
 
 	it("maps done events with and without usage", () => {

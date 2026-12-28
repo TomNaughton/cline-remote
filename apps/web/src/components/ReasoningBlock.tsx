@@ -1,5 +1,8 @@
 import { useEffect, useState } from "react";
+import { copyWithFeedback } from "../lib/clipboard";
+import { openContextMenuFromEvent } from "../lib/context-menu";
 import { truncate } from "../lib/format";
+import { useAppStore } from "../lib/store";
 
 export interface ReasoningBlockProps {
 	text: string;
@@ -10,6 +13,7 @@ export interface ReasoningBlockProps {
 /** Collapsible "Thinking" block rendered above the assistant answer. */
 export function ReasoningBlock({ text, hasBody }: ReasoningBlockProps) {
 	const [open, setOpen] = useState(!hasBody);
+	const pushToast = useAppStore((state) => state.actions.pushToast);
 
 	useEffect(() => {
 		if (hasBody) setOpen(false);
@@ -18,7 +22,24 @@ export function ReasoningBlock({ text, hasBody }: ReasoningBlockProps) {
 	const preview = truncate(text.replace(/\s+/g, " ").trim(), 80);
 
 	return (
-		<div className="mb-2 rounded-lg border border-slate-800 bg-slate-900/50">
+		// biome-ignore lint/a11y/noStaticElementInteractions: right-click enhancement; text selection uses the native menu.
+		<div
+			className="mb-2 rounded-lg border border-slate-800 bg-slate-900/50"
+			onContextMenu={(event) =>
+				openContextMenuFromEvent(
+					event,
+					[
+						{
+							type: "item",
+							id: "copy-thinking",
+							label: "Copy thinking",
+							onSelect: () => copyWithFeedback(text, "thinking", pushToast),
+						},
+					],
+					{ ariaLabel: "Thinking actions" },
+				)
+			}
+		>
 			<button
 				type="button"
 				onClick={() => setOpen((value) => !value)}

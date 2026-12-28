@@ -1,15 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SocketStatus } from "../api/socket";
 import { shortId } from "../lib/format";
+import { can } from "../lib/roles";
 import { useAppStore } from "../lib/store";
 import { useFocusTrap } from "../lib/use-focus-trap";
 import { ApprovalQueue } from "./ApprovalQueue";
 import { ChatView } from "./ChatView";
 import { Composer } from "./Composer";
 import { ConnectionBanner } from "./ConnectionBanner";
+import { ContextMenuHost } from "./ContextMenu";
 import { MachineList } from "./MachineList";
+import { QuestionQueue } from "./QuestionQueue";
 import { SessionList } from "./SessionList";
+import { SettingsDialog, type SettingsTab } from "./SettingsDialog";
 import { Toasts } from "./Toasts";
+import { UsersDialog } from "./UsersDialog";
 
 const STATUS_DOT: Record<SocketStatus, string> = {
 	idle: "bg-slate-500",
@@ -46,11 +51,16 @@ function CloseIcon() {
 	);
 }
 
+/**
+ * Sidebar body: the "Machines" and "Sessions" sections. `onNavigate` closes the mobile drawer;
+ * picking a machine keeps the sidebar open so its sessions can be chosen next, while picking a
+ * session (or starting a new one) dismisses it.
+ */
 function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
 	return (
 		<div className="flex h-full flex-col">
 			<div className="min-h-0 flex-1 overflow-y-auto">
-				<MachineList onNavigate={onNavigate} />
+				<MachineList />
 				<SessionList onNavigate={onNavigate} />
 			</div>
 		</div>
@@ -69,8 +79,11 @@ export function AppShell() {
 		);
 		return session?.title?.trim() || shortId(state.activeSessionId);
 	});
+	const user = useAppStore((state) => state.auth.user);
 	const logout = useAppStore((state) => state.actions.logout);
 	const [drawerOpen, setDrawerOpen] = useState(false);
+	const [settingsTab, setSettingsTab] = useState<SettingsTab | undefined>(undefined);
+	const [usersOpen, setUsersOpen] = useState(false);
 	const closeDrawer = useCallback(() => setDrawerOpen(false), []);
 	const drawerRef = useRef<HTMLDivElement>(null);
 
@@ -140,6 +153,71 @@ export function AppShell() {
 							{STATUS_LABEL[socketStatus]}
 						</span>
 					</span>
+					{user !== undefined && (
+						<span
+							title={`Signed in as ${user.username}`}
+							className="hidden items-center gap-1.5 sm:flex"
+						>
+							<span className="max-w-32 truncate text-slate-300">{user.username}</span>
+							<span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-slate-400">
+								{user.role}
+							</span>
+						</span>
+					)}
+					{can(user?.role, "users.manage") && (
+						<button
+							type="button"
+							onClick={() => setUsersOpen(true)}
+							aria-label="Users"
+							title="Manage users"
+							className="inline-flex items-center rounded-md border border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-slate-100 pointer-coarse:min-h-11"
+						>
+							Users
+						</button>
+					)}
+					{can(user?.role, "push.manage") && (
+						<button
+							type="button"
+							onClick={() => setSettingsTab("notifications")}
+							aria-label="Notification settings"
+							title="Notification settings"
+							className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-slate-100 pointer-coarse:min-h-11"
+						>
+							<svg
+								viewBox="0 0 24 24"
+								width="14"
+								height="14"
+								fill="none"
+								stroke="currentColor"
+								strokeWidth="2"
+								aria-hidden="true"
+							>
+								<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4" />
+							</svg>
+							<span className="hidden sm:inline">Notifications</span>
+						</button>
+					)}
+					<button
+						type="button"
+						onClick={() => setSettingsTab("defaults")}
+						aria-label="Settings"
+						title="Settings"
+						className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-slate-100 pointer-coarse:min-h-11"
+					>
+						<svg
+							viewBox="0 0 24 24"
+							width="14"
+							height="14"
+							fill="none"
+							stroke="currentColor"
+							strokeWidth="2"
+							aria-hidden="true"
+						>
+							<circle cx="12" cy="12" r="3" />
+							<path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+						</svg>
+						<span className="hidden sm:inline">Settings</span>
+					</button>
 					<button
 						type="button"
 						onClick={() => void logout()}
@@ -215,7 +293,13 @@ export function AppShell() {
 			</div>
 
 			<ApprovalQueue />
+			<QuestionQueue />
 			<Toasts />
+			<ContextMenuHost />
+			{settingsTab !== undefined && (
+				<SettingsDialog initialTab={settingsTab} onClose={() => setSettingsTab(undefined)} />
+			)}
+			{usersOpen && <UsersDialog onClose={() => setUsersOpen(false)} />}
 		</div>
 	);
 }

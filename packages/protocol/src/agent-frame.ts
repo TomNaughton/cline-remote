@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ChatEventSchema } from "./chat.js";
-import { ApprovalRequestViewSchema } from "./domain.js";
+import { ApprovalRequestViewSchema, QuestionRequestViewSchema } from "./domain.js";
 import { formatIssues, ProtocolError } from "./errors.js";
 import { AGENT_RPC, type AgentRpcMethod } from "./rpc.js";
 
@@ -48,6 +48,12 @@ const AgentFrameByTypeSchema = z.discriminatedUnion("t", [
 		approved: z.boolean(),
 		reason: z.string().optional(),
 	}),
+	// The agent's `question.request` carries the QuestionRequestView fields flat, plus the
+	// `question.request` discriminator (the view's own `questionId` is the frame's id).
+	z.object({
+		t: z.literal("question.request"),
+		...QuestionRequestViewSchema.shape,
+	}),
 	z.object({
 		t: z.literal("status"),
 		hubHealthy: z.boolean(),
@@ -94,6 +100,13 @@ export const ServerToAgentFrameSchema = z.discriminatedUnion("t", [
 		approvalId: z.string(),
 		approved: z.boolean(),
 		reason: z.string().optional(),
+	}),
+	z.object({
+		t: z.literal("question.response"),
+		questionId: z.string(),
+		sessionId: z.string(),
+		answer: z.string(),
+		answeredBy: z.string().optional(),
 	}),
 	z.object({ t: z.literal("ping"), ts: z.number() }),
 	z.object({ t: z.literal("pong"), ts: z.number() }),

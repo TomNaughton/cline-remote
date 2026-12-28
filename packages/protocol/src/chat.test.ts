@@ -25,7 +25,9 @@ const ALL_EVENT_TYPES: ChatEvent["type"][] = [
 	"turn.error",
 	"session.status",
 	"session.ended",
+	"pending.prompts",
 	"message.upsert",
+	"team.progress",
 ];
 
 describe("chat events", () => {

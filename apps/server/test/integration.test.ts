@@ -4,6 +4,7 @@ import { FakeAgent, type FakeAgentOptions } from "../../../scripts/fake-agent.js
 import { AuditRepo } from "../src/db/audit-repo.js";
 import {
 	createPairingToken,
+	createUserAndLogin,
 	login,
 	type PairingResponse,
 	startTestServer,
@@ -442,6 +443,54 @@ describe("integration: browser relay end-to-end", () => {
 		expect(Array.isArray(listResult.sessions)).toBe(true);
 
 		expect(auditActions(srv, machineId)).toContain("machine.replaced");
+	});
+
+	it("logs in two users and rejects viewer mutations over the WebSocket", async () => {
+		const test = await setup();
+		const { srv, cookie, machineId, browser } = test;
+		const { cookie: viewerCookie } = await createUserAndLogin(srv.url, cookie, {
+			username: "viewer",
+			password: "viewer-pw",
+			role: "viewer",
+		});
+		const viewer = trackBrowser(new TestBrowserClient(srv.url, viewerCookie));
+		const welcome = await viewer.waitFor("welcome");
+		expect(welcome.user).toMatchObject({ username: "viewer", role: "viewer" });
+		await viewer.waitFor("machines");
+		viewer.send({ t: "subscribe", machineId });
+
+		// Read-only RPCs are allowed for viewers.
+		const listReply = await command(viewer, machineId, "sessions.list", {});
+		expect(listReply).toMatchObject({ ok: true });
+
+		// Mutating RPCs are rejected with `forbidden` and audited as `auth.forbidden`.
+		const sendReply = await command(viewer, machineId, "sessions.send", {
+			sessionId: "s1",
+			prompt: "hi",
+			mode: "act",
+		});
+		expect(sendReply).toMatchObject({ ok: false, error: { code: "forbidden" } });
+
+		// Approval responses are rejected for viewers too (the approval still shows to admins).
+		const sessionId = await createSession(test);
+		await readPreApprovalEvents(browser, sessionId);
+		const approval = await browser.waitFor(
+			"approval.requested",
+			(frame) => frame.sessionId === sessionId,
+		);
+		viewer.send({
+			t: "approval.respond",
+			machineId,
+			approvalId: approval.approvalId,
+			approved: true,
+		});
+		const denied = await viewer.waitFor("error", (frame) => frame.code === "forbidden");
+		expect(denied.message).toContain("approval");
+
+		const forbidden = auditEntries(srv, machineId).filter(
+			(entry) => entry.action === "auth.forbidden" && entry.actor === "viewer",
+		);
+		expect(forbidden.length).toBeGreaterThanOrEqual(2);
 	});
 
 	it("forwards workspace discovery RPCs (files, commands, dirs) to the agent", async () => {

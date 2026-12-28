@@ -149,7 +149,7 @@ async function runSmoke(): Promise<void> {
 		const loginResponse = await fetch(`${baseUrl}/api/auth/login`, {
 			method: "POST",
 			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ password: config.adminPassword }),
+			body: JSON.stringify({ username: "admin", password: config.adminPassword }),
 		});
 		check(loginResponse.status === 200, `login failed with status ${loginResponse.status}`);
 		const cookie = (loginResponse.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
@@ -180,7 +180,7 @@ async function runSmoke(): Promise<void> {
 		browser = new SmokeBrowser(baseUrl, cookie);
 		const welcome = await browser.waitFor("welcome");
 		check(welcome.protocolVersion === "1", "browser welcome protocolVersion mismatch", welcome);
-		check(welcome.user.name === "admin", "browser welcome user mismatch", welcome);
+		check(welcome.user.username === "admin", "browser welcome user mismatch", welcome);
 
 		const machines = await browser.waitFor("machines", (frame) =>
 			frame.machines.some((machine) => machine.id === machineId && machine.online),

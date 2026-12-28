@@ -1,26 +1,28 @@
 import type { MachineView } from "@cline-remote/protocol";
-import { useState } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from "react";
+import {
+	type ContextMenuItem,
+	isContextMenuKeyEvent,
+	openContextMenuAtRect,
+	openContextMenuFromEvent,
+	useContextMenuStore,
+} from "../lib/context-menu";
 import { formatRelativeTime } from "../lib/format";
 
 export interface MachineCardProps {
 	machine: MachineView;
 	selected: boolean;
 	onSelect: () => void;
-	onRotateToken: () => void;
-	onRevoke: () => void;
-	onViewAudit: () => void;
+	menuItems: ContextMenuItem[];
 }
 
-/** Compact PC connection summary with an inline actions menu (rotate / audit / revoke). */
-export function MachineCard({
-	machine,
-	selected,
-	onSelect,
-	onRotateToken,
-	onRevoke,
-	onViewAudit,
-}: MachineCardProps) {
-	const [menuOpen, setMenuOpen] = useState(false);
+/** Compact PC connection summary; right-click or the "⋯" button opens the machine actions menu. */
+export function MachineCard({ machine, selected, onSelect, menuItems }: MachineCardProps) {
+	const menuOpen = useContextMenuStore((state) => state.menu?.ownerId === `machine:${machine.id}`);
+	const menuOptions = {
+		ariaLabel: `Actions for ${machine.name}`,
+		ownerId: `machine:${machine.id}`,
+	};
 
 	const hostLine = [machine.hostname, machine.platform].filter(Boolean).join(" · ");
 	const versionLine = [
@@ -31,18 +33,27 @@ export function MachineCard({
 		.join(" · ");
 	const lastSeen = !machine.online ? formatRelativeTime(machine.lastSeenAt) : "";
 
-	const runAction = (action: () => void) => {
-		setMenuOpen(false);
-		action();
+	const openAtAnchor = (anchor: { left: number; bottom: number }) => {
+		openContextMenuAtRect(anchor, menuItems, menuOptions);
 	};
 
 	return (
+		// biome-ignore lint/a11y/noStaticElementInteractions: right-click enhancement; the "⋯" button and native menu remain.
 		<div
 			className={`rounded-lg border transition ${
 				selected
 					? "border-sky-600/70 bg-slate-800/80"
 					: "border-slate-800 bg-slate-900/50 hover:border-slate-700 hover:bg-slate-800/50"
 			}`}
+			onContextMenu={(event: ReactMouseEvent<HTMLDivElement>) =>
+				openContextMenuFromEvent(event, menuItems, menuOptions)
+			}
+			onKeyDown={(event: ReactKeyboardEvent<HTMLDivElement>) => {
+				if (!isContextMenuKeyEvent(event)) return;
+				event.preventDefault();
+				event.stopPropagation();
+				openAtAnchor(event.currentTarget.getBoundingClientRect());
+			}}
 		>
 			<div className="flex items-start gap-2 px-3 py-2.5">
 				<button
@@ -89,8 +100,9 @@ export function MachineCard({
 				</button>
 				<button
 					type="button"
-					onClick={() => setMenuOpen((value) => !value)}
+					onClick={(event) => openAtAnchor(event.currentTarget.getBoundingClientRect())}
 					aria-label={`Actions for ${machine.name}`}
+					aria-haspopup="menu"
 					aria-expanded={menuOpen}
 					className="shrink-0 rounded p-1 text-slate-500 hover:bg-slate-700 hover:text-slate-100 pointer-coarse:flex pointer-coarse:h-11 pointer-coarse:w-11 pointer-coarse:items-center pointer-coarse:justify-center"
 				>
@@ -101,31 +113,6 @@ export function MachineCard({
 					</svg>
 				</button>
 			</div>
-			{menuOpen && (
-				<div className="flex flex-wrap gap-1 border-t border-slate-800 px-2 py-1.5 text-xs">
-					<button
-						type="button"
-						onClick={() => runAction(onRotateToken)}
-						className="rounded px-2 py-1 text-slate-300 hover:bg-slate-700 hover:text-slate-100 pointer-coarse:min-h-11"
-					>
-						Rotate token
-					</button>
-					<button
-						type="button"
-						onClick={() => runAction(onViewAudit)}
-						className="rounded px-2 py-1 text-slate-300 hover:bg-slate-700 hover:text-slate-100 pointer-coarse:min-h-11"
-					>
-						View audit
-					</button>
-					<button
-						type="button"
-						onClick={() => runAction(onRevoke)}
-						className="rounded px-2 py-1 text-red-400 hover:bg-red-950/60 hover:text-red-300 pointer-coarse:min-h-11"
-					>
-						Revoke
-					</button>
-				</div>
-			)}
 		</div>
 	);
 }

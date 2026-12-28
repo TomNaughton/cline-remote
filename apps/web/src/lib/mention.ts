@@ -57,11 +57,24 @@ export function applyCompletion(
 	return { text: next, caret: token.start + insertion.length + suffix.length };
 }
 
-export type SlashCompletionKind = "builtin" | "skill" | "workflow";
+export type SlashCompletionKind = "builtin" | "skill" | "workflow" | "plugin";
 
 export interface SlashCompletion {
 	name: string;
 	kind: SlashCompletionKind;
+	description?: string;
+}
+
+/** Minimal workspace command shape needed to merge it into the palette. */
+export interface WorkspaceSlashCommandLike {
+	name: string;
+	kind: "skill" | "workflow";
+	description?: string;
+}
+
+/** Minimal plugin command shape needed to merge it into the palette. */
+export interface PluginSlashCommandLike {
+	name: string;
 	description?: string;
 }
 
@@ -75,6 +88,29 @@ export const BUILTIN_SLASH_COMPLETIONS: readonly SlashCompletion[] = [
 	{ name: "plan", kind: "builtin", description: "Send this message in Plan mode" },
 	{ name: "act", kind: "builtin", description: "Send this message in Act mode" },
 ];
+
+/**
+ * Builds the `/` palette in order: built-ins, then workspace skills/workflows, then plugin
+ * commands (kind `plugin`).
+ */
+export function mergeSlashCompletions(
+	workspaceCommands: readonly WorkspaceSlashCommandLike[],
+	pluginCommands: readonly PluginSlashCommandLike[],
+): SlashCompletion[] {
+	return [
+		...BUILTIN_SLASH_COMPLETIONS,
+		...workspaceCommands.map((command) => ({
+			name: command.name,
+			kind: command.kind,
+			...(command.description !== undefined ? { description: command.description } : {}),
+		})),
+		...pluginCommands.map((command) => ({
+			name: command.name,
+			kind: "plugin" as const,
+			...(command.description !== undefined ? { description: command.description } : {}),
+		})),
+	];
+}
 
 /** Case-insensitive substring filter over the command palette entries. */
 export function filterSlashCompletions(

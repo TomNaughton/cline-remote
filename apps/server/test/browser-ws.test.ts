@@ -110,7 +110,7 @@ describe("/ws/browser session", () => {
 		expect(welcome).toEqual({
 			t: "welcome",
 			protocolVersion: PROTOCOL_VERSION,
-			user: { name: "admin" },
+			user: { id: expect.any(String) as unknown, username: "admin", role: "admin" },
 			epoch: expect.any(String) as unknown,
 		});
 		const epoch = (welcome as { epoch?: string }).epoch ?? "";

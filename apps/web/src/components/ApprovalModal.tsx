@@ -2,6 +2,7 @@ import type { ApprovalRequestView } from "@cline-remote/protocol";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { prettyJson, shortId } from "../lib/format";
+import { can } from "../lib/roles";
 import { useAppStore } from "../lib/store";
 
 const FOCUSABLE_SELECTOR =
@@ -51,6 +52,8 @@ export function ApprovalModal({
 	});
 	const selectSession = useAppStore((state) => state.actions.selectSession);
 	const respondApproval = useAppStore((state) => state.actions.respondApproval);
+	const role = useAppStore((state) => state.auth.user?.role);
+	const canRespond = can(role, "approval.respond");
 
 	const dialogRef = useRef<HTMLDivElement>(null);
 	const reasonRef = useRef<HTMLInputElement>(null);
@@ -110,7 +113,7 @@ export function ApprovalModal({
 	}, [rejecting]);
 
 	const respond = async (approved: boolean, rejectReason?: string) => {
-		if (submitting) return;
+		if (submitting || !canRespond) return;
 		setSubmitting(true);
 		try {
 			await respondApproval(approvalId, approved, rejectReason);
@@ -186,6 +189,12 @@ export function ApprovalModal({
 						Tool
 					</div>
 					<p className="mb-3 break-words font-mono text-sm text-slate-100">{request.toolName}</p>
+					{request.toolName === "spawn_agent" && (
+						<p className="mb-3 rounded-md border border-amber-900/60 bg-amber-950/40 px-2.5 py-1.5 text-xs text-amber-200">
+							Approving <code className="font-mono">spawn_agent</code> approves every action the
+							subagent performs for this task — subagents do not ask for separate approvals.
+						</p>
+					)}
 					<div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
 						Input
 					</div>
@@ -212,6 +221,11 @@ export function ApprovalModal({
 				</div>
 
 				<div className="flex flex-col-reverse gap-2 border-t border-slate-800 px-4 py-3 sm:flex-row sm:items-center sm:justify-end">
+					{!canRespond && !expired && (
+						<p className="text-xs text-slate-400 sm:mr-auto">
+							Viewer role — read only. Waiting for an operator or admin to decide.
+						</p>
+					)}
 					{expired ? (
 						<p className="text-xs text-red-300 sm:mr-auto">
 							Expired — waiting for the server to resolve this request…
@@ -232,7 +246,7 @@ export function ApprovalModal({
 							<button
 								type="button"
 								onClick={() => void respond(false, reason.trim() || undefined)}
-								disabled={submitting}
+								disabled={submitting || !canRespond}
 								className="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-500 disabled:opacity-50 pointer-coarse:min-h-11"
 							>
 								{reason.trim().length > 0 ? "Reject with reason" : "Reject"}
@@ -243,7 +257,7 @@ export function ApprovalModal({
 							<button
 								type="button"
 								onClick={() => setRejecting(true)}
-								disabled={submitting}
+								disabled={submitting || !canRespond}
 								className="rounded-lg border border-red-800 px-4 py-2 text-sm font-semibold text-red-300 hover:bg-red-950/60 disabled:opacity-50 pointer-coarse:min-h-11"
 							>
 								Reject
@@ -251,7 +265,7 @@ export function ApprovalModal({
 							<button
 								type="button"
 								onClick={() => void respond(true)}
-								disabled={submitting}
+								disabled={submitting || !canRespond}
 								className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-50 pointer-coarse:min-h-11"
 							>
 								{submitting ? "Approving…" : "Approve"}

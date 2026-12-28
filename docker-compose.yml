@@ -13,7 +13,7 @@ services:
     ports:
       - "8080:8080"
     environment:
-      # Required: web UI password (compose refuses to start when it is unset).
+      # Required: bootstrap password for the `admin` account (compose refuses to start when unset).
       CLINE_REMOTE_ADMIN_PASSWORD: ${CLINE_REMOTE_ADMIN_PASSWORD:?set CLINE_REMOTE_ADMIN_PASSWORD in .env}
       # Public URL shown in pairing commands; https:// also marks the session cookie Secure.
       CLINE_REMOTE_PUBLIC_URL: ${CLINE_REMOTE_PUBLIC_URL:-}

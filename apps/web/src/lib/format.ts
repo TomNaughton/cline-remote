@@ -35,6 +35,20 @@ export function formatTokens(n: number | undefined): string {
 	return compact(n / 1_000_000_000, "B");
 }
 
+/** Fallback input budget used by the context meter when the model reports no context window. */
+export const DEFAULT_MAX_INPUT_TOKENS = 128_000;
+
+/**
+ * Formats a context-usage summary (`"12.4k / 200k · 6 %"`). Returns `""` when the used count is
+ * unknown or the max is missing/invalid, so callers can hide the meter.
+ */
+export function formatContextUsage(used: number | undefined, max: number | undefined): string {
+	if (used === undefined || !Number.isFinite(used) || used < 0) return "";
+	if (max === undefined || !Number.isFinite(max) || max <= 0) return "";
+	const percent = Math.max(0, Math.round((used / max) * 100));
+	return `${formatTokens(used)} / ${formatTokens(max)} · ${percent} %`;
+}
+
 /** Truncates `s` to at most `n` characters, ending with `…` when shortened. */
 export function truncate(s: string, n: number): string {
 	if (n <= 0) return "";

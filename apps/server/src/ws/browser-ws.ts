@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+	type AuthUser,
 	PROTOCOL_VERSION,
 	parseBrowserFrame,
 	type ServerToBrowserFrame,
@@ -9,6 +10,7 @@ import type { FastifyPluginAsync, FastifyRequest } from "fastify";
 import WebSocket from "ws";
 import { parseCookies, SESSION_COOKIE, verifySessionCookie } from "../auth/session.js";
 import type { ServerConfig } from "../config.js";
+import type { UsersRepo } from "../db/users-repo.js";
 import type { Logger } from "../log.js";
 import type { MachineRegistry } from "../machines/machine-registry.js";
 import { type BrowserClient, isSubscribed, type Relay } from "../relay/relay.js";
@@ -30,6 +32,7 @@ export interface BrowserWsDeps {
 	config: ServerConfig;
 	registry: MachineRegistry;
 	relay: Relay;
+	users: UsersRepo;
 	logger: Logger;
 	options?: BrowserWsOptions;
 }
@@ -41,7 +44,7 @@ class SocketBrowserClient implements BrowserClient {
 
 	constructor(
 		readonly id: string,
-		readonly user: { name: string },
+		readonly user: AuthUser,
 		readonly socket: WebSocket,
 		private readonly logger: Logger,
 	) {}
@@ -79,7 +82,7 @@ function readSession(request: FastifyRequest, secret: string) {
  * command / approval frames, which are handed to the {@link Relay}.
  */
 export function createBrowserWsRoutes(deps: BrowserWsDeps): FastifyPluginAsync {
-	const { config, registry, relay, logger } = deps;
+	const { config, registry, relay, users, logger } = deps;
 	const options = deps.options ?? {};
 	const now = options.now ?? Date.now;
 	const pingIntervalMs = options.pingIntervalMs ?? DEFAULT_PING_INTERVAL_MS;
@@ -91,7 +94,9 @@ export function createBrowserWsRoutes(deps: BrowserWsDeps): FastifyPluginAsync {
 			{
 				websocket: true,
 				preValidation: async (request, reply) => {
-					if (!readSession(request, config.sessionSecret)) {
+					const session = readSession(request, config.sessionSecret);
+					const user = session ? users.findById(session.sub) : undefined;
+					if (!session || !user || user.disabled) {
 						return reply.code(401).send({
 							error: "unauthorized",
 							message: "Authentication required.",
@@ -101,21 +106,18 @@ export function createBrowserWsRoutes(deps: BrowserWsDeps): FastifyPluginAsync {
 			},
 			(socket, request) => {
 				const session = readSession(request, config.sessionSecret);
-				if (!session) {
+				const user = session ? users.findById(session.sub) : undefined;
+				if (!session || !user || user.disabled) {
 					socket.close(WS_CLOSE.unauthorized, "unauthorized");
 					return;
 				}
 
-				const client = new SocketBrowserClient(
-					`b_${randomUUID()}`,
-					{ name: session.sub },
-					socket,
-					logger,
-				);
+				const authUser: AuthUser = { id: user.id, username: user.username, role: user.role };
+				const client = new SocketBrowserClient(`b_${randomUUID()}`, authUser, socket, logger);
 				client.send({
 					t: "welcome",
 					protocolVersion: PROTOCOL_VERSION,
-					user: { name: session.sub },
+					user: authUser,
 					epoch: relay.epoch,
 				});
 				client.send({ t: "machines", machines: registry.listViews() });
@@ -181,7 +183,12 @@ export function createBrowserWsRoutes(deps: BrowserWsDeps): FastifyPluginAsync {
 					clearInterval(pingTimer);
 					relay.removeBrowser(client);
 					logger.debug(
-						{ clientId: client.id, userId: client.user.name, code, reason: reason.toString() },
+						{
+							clientId: client.id,
+							userId: client.user.username,
+							code,
+							reason: reason.toString(),
+						},
 						"browser socket closed",
 					);
 				});

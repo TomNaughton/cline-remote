@@ -13,8 +13,10 @@ import type WebSocket from "ws";
 import { AuditRepo } from "../db/audit-repo.js";
 import { type Database, openDatabase } from "../db/database.js";
 import { createLogger } from "../log.js";
+import type { PushPayload, PushSendOptions } from "../push/push-service.js";
 import { ApprovalStore } from "./approval-store.js";
 import { EventBuffer } from "./event-buffer.js";
+import { QuestionStore } from "./question-store.js";
 import {
 	type BrowserClient,
 	isSubscribed,
@@ -34,6 +36,12 @@ class FakeConnection implements RelayAgentConnection {
 	}> = [];
 	readonly approvalResponses: Array<{ approvalId: string; approved: boolean; reason?: string }> =
 		[];
+	readonly questionResponses: Array<{
+		questionId: string;
+		sessionId: string;
+		answer: string;
+		answeredBy?: string;
+	}> = [];
 	requestImpl: (method: AgentRpcMethod, params: unknown) => Promise<unknown> = async (method) => {
 		if (method === "sessions.create") return { sessionId: "s_new" };
 		if (method === "sessions.list") return { sessions: [] };
@@ -58,6 +66,20 @@ class FakeConnection implements RelayAgentConnection {
 			approvalId,
 			approved,
 			...(reason !== undefined ? { reason } : {}),
+		});
+	}
+
+	sendQuestionResponse(
+		questionId: string,
+		sessionId: string,
+		answer: string,
+		answeredBy?: string,
+	): void {
+		this.questionResponses.push({
+			questionId,
+			sessionId,
+			answer,
+			...(answeredBy !== undefined ? { answeredBy } : {}),
 		});
 	}
 }
@@ -106,7 +128,7 @@ let clientCounter = 0;
 /** Fake browser client capturing every frame the relay sends. */
 class FakeBrowser implements BrowserClient {
 	readonly id: string;
-	readonly user = { name: "admin" };
+	readonly user = { id: "u_admin", username: "admin", role: "admin" } as const;
 	readonly socket = undefined as unknown as WebSocket;
 	readonly subscriptions = new Set<string>();
 	alive = true;
@@ -139,6 +161,7 @@ interface Harness {
 	registry: FakeRegistry;
 	buffer: EventBuffer;
 	approvals: ApprovalStore;
+	questions: QuestionStore;
 	audit: AuditRepo;
 	db: Database;
 	close(): void;
@@ -146,25 +169,34 @@ interface Harness {
 
 const harnesses: Harness[] = [];
 
-function makeHarness(options: { approvalTimeoutMs?: number } = {}): Harness {
+function makeHarness(
+	options: {
+		approvalTimeoutMs?: number;
+		push?: (payload: PushPayload, sendOptions?: PushSendOptions) => void;
+	} = {},
+): Harness {
 	const db = openDatabase(":memory:");
 	const audit = new AuditRepo(db);
 	const registry = new FakeRegistry();
 	const buffer = new EventBuffer();
 	const approvals = new ApprovalStore();
+	const questions = new QuestionStore();
 	const relay = new Relay({
 		registry,
 		buffer,
 		approvals,
+		questions,
 		audit,
 		logger: createLogger("silent"),
 		approvalTimeoutMs: options.approvalTimeoutMs ?? 10_000,
+		...(options.push !== undefined ? { push: options.push } : {}),
 	});
 	const harness: Harness = {
 		relay,
 		registry,
 		buffer,
 		approvals,
+		questions,
 		audit,
 		db,
 		close: () => db.close(),
@@ -202,6 +234,21 @@ function approvalRequested(
 			agentId: "agent",
 			conversationId: sessionId,
 		},
+	};
+}
+
+function questionRequested(
+	questionId: string,
+	sessionId = "s1",
+): Extract<AgentToServerFrame, { t: "question.request" }> {
+	return {
+		t: "question.request",
+		questionId,
+		sessionId,
+		question: "Which file should I edit?",
+		options: ["README.md", "src/index.ts"],
+		requestedAt: 1,
+		expiresAt: 2,
 	};
 }
 
@@ -824,5 +871,291 @@ describe("Relay approvals", () => {
 
 		expect(harness.approvals.get("appr_1")).toBeDefined();
 		expect(browser.framesOf("approval.resolved")).toEqual([]);
+	});
+});
+
+describe("Relay questions", () => {
+	it("forwards question requests to subscribed browsers with server timestamps", () => {
+		const harness = makeHarness({ approvalTimeoutMs: 5000 });
+		const machineBrowser = addBrowser(harness, new FakeBrowser("machine"));
+		const sessionBrowser = addBrowser(harness, new FakeBrowser("session"));
+		const unrelatedBrowser = addBrowser(harness, new FakeBrowser("unrelated"));
+		machineBrowser.subscriptions.add("sub:m1");
+		sessionBrowser.subscriptions.add("sub:m1:s1");
+		unrelatedBrowser.subscriptions.add("sub:m1:s2");
+
+		const before = Date.now();
+		harness.relay.handleAgentFrame("m1", questionRequested("question_1", "s1"));
+
+		for (const browser of [machineBrowser, sessionBrowser]) {
+			const frame = browser.framesOf("question.requested")[0];
+			expect(frame).toMatchObject({
+				t: "question.requested",
+				machineId: "m1",
+				questionId: "question_1",
+				sessionId: "s1",
+				question: "Which file should I edit?",
+				options: ["README.md", "src/index.ts"],
+			});
+			expect(frame?.requestedAt).toBeGreaterThanOrEqual(before);
+			expect(frame?.expiresAt).toBe((frame?.requestedAt ?? 0) + 5000);
+		}
+		expect(unrelatedBrowser.sent).toEqual([]);
+		expect(harness.questions.get("question_1")?.request.options).toEqual([
+			"README.md",
+			"src/index.ts",
+		]);
+		expect(harness.audit.list().map((entry) => entry.action)).toContain("question.requested");
+	});
+
+	it("routes the first answer to the agent and drops duplicates", async () => {
+		const harness = makeHarness();
+		const connection = connect(harness);
+		const first = addBrowser(harness, new FakeBrowser("b_first"));
+		const second = addBrowser(harness, new FakeBrowser("b_second"));
+		first.subscriptions.add("sub:m1");
+		second.subscriptions.add("sub:m1");
+
+		harness.relay.handleAgentFrame("m1", questionRequested("question_1", "s1"));
+
+		await harness.relay.handleBrowserFrame(first, {
+			t: "question.respond",
+			machineId: "m1",
+			questionId: "question_1",
+			answer: "README.md",
+		});
+
+		expect(connection.questionResponses).toEqual([
+			{
+				questionId: "question_1",
+				sessionId: "s1",
+				answer: "README.md",
+				answeredBy: "b_first",
+			},
+		]);
+		for (const browser of [first, second]) {
+			expect(browser.framesOf("question.resolved")).toEqual([
+				{
+					t: "question.resolved",
+					machineId: "m1",
+					questionId: "question_1",
+					sessionId: "s1",
+				},
+			]);
+		}
+		expect(harness.questions.get("question_1")).toBeUndefined();
+
+		await harness.relay.handleBrowserFrame(second, {
+			t: "question.respond",
+			machineId: "m1",
+			questionId: "question_1",
+			answer: "src/index.ts",
+		});
+		expect(connection.questionResponses).toHaveLength(1);
+		expect(harness.audit.list().map((entry) => entry.action)).toContain("question.answered");
+	});
+
+	it("expires unanswered questions with a blank answer to the agent", async () => {
+		const harness = makeHarness({ approvalTimeoutMs: 40 });
+		const connection = connect(harness);
+		const browser = addBrowser(harness, new FakeBrowser());
+		browser.subscriptions.add("sub:m1");
+
+		harness.relay.handleAgentFrame("m1", questionRequested("question_1", "s1"));
+		await sleep(90);
+
+		expect(connection.questionResponses).toEqual([
+			{ questionId: "question_1", sessionId: "s1", answer: "" },
+		]);
+		expect(browser.framesOf("question.resolved")).toEqual([
+			{
+				t: "question.resolved",
+				machineId: "m1",
+				questionId: "question_1",
+				sessionId: "s1",
+			},
+		]);
+		expect(harness.questions.get("question_1")).toBeUndefined();
+		expect(harness.questions.wasExpired("question_1")).toBe(true);
+		expect(harness.audit.list().map((entry) => entry.action)).toContain("question.expired");
+	});
+
+	it("replays pending questions on subscribe for the matching scope only", async () => {
+		const harness = makeHarness();
+		harness.relay.handleAgentFrame("m1", questionRequested("question_1", "s1"));
+		harness.relay.handleAgentFrame("m1", questionRequested("question_2", "s2"));
+
+		const machineBrowser = addBrowser(harness, new FakeBrowser());
+		await harness.relay.handleBrowserFrame(machineBrowser, {
+			t: "subscribe",
+			machineId: "m1",
+		});
+		expect(machineBrowser.framesOf("question.requested").map((f) => f.questionId)).toEqual([
+			"question_1",
+			"question_2",
+		]);
+
+		const sessionBrowser = addBrowser(harness, new FakeBrowser());
+		await harness.relay.handleBrowserFrame(sessionBrowser, {
+			t: "subscribe",
+			machineId: "m1",
+			sessionId: "s2",
+		});
+		expect(sessionBrowser.framesOf("question.requested").map((f) => f.questionId)).toEqual([
+			"question_2",
+		]);
+	});
+
+	it("resolves pending questions when the agent disconnects", () => {
+		const harness = makeHarness();
+		connect(harness);
+		const browser = addBrowser(harness, new FakeBrowser());
+		browser.subscriptions.add("sub:m1");
+		harness.relay.handleAgentFrame("m1", questionRequested("question_1", "s1"));
+
+		harness.registry.connections.delete("m1");
+		harness.relay.handleAgentClosed("m1", "socket_closed");
+
+		expect(harness.questions.get("question_1")).toBeUndefined();
+		expect(browser.framesOf("question.resolved")).toEqual([
+			{
+				t: "question.resolved",
+				machineId: "m1",
+				questionId: "question_1",
+				sessionId: "s1",
+			},
+		]);
+		expect(harness.audit.list().map((entry) => entry.action)).toContain("question.expired");
+	});
+
+	it("ignores responses for unknown ids or the wrong machine", async () => {
+		const harness = makeHarness();
+		connect(harness);
+		const browser = addBrowser(harness, new FakeBrowser());
+		harness.relay.handleAgentFrame("m1", questionRequested("question_1", "s1"));
+
+		await harness.relay.handleBrowserFrame(browser, {
+			t: "question.respond",
+			machineId: "m1",
+			questionId: "missing",
+			answer: "a",
+		});
+		await harness.relay.handleBrowserFrame(browser, {
+			t: "question.respond",
+			machineId: "m2",
+			questionId: "question_1",
+			answer: "a",
+		});
+		expect(harness.questions.get("question_1")).toBeDefined();
+	});
+});
+
+describe("Relay push hooks", () => {
+	const machineView: MachineView = {
+		id: "m1",
+		name: "laptop",
+		online: true,
+		workspaces: [],
+		hubHealthy: true,
+	};
+
+	function collect() {
+		const pushes: Array<{ payload: PushPayload; options?: PushSendOptions }> = [];
+		const harness = makeHarness({
+			approvalTimeoutMs: 5000,
+			push: (payload, options) => pushes.push({ payload, ...(options ? { options } : {}) }),
+		});
+		harness.registry.views = [machineView];
+		connect(harness);
+		return { harness, pushes };
+	}
+
+	it("pushes approval requests to all devices with the tool name and a 600s TTL", () => {
+		const { harness, pushes } = collect();
+		harness.relay.handleAgentFrame("m1", approvalRequested("appr_1", "s1"));
+
+		expect(pushes).toEqual([
+			{
+				payload: {
+					kind: "approval",
+					machineId: "m1",
+					machineName: "laptop",
+					sessionId: "s1",
+					approvalId: "appr_1",
+					text: "read_file wants to run",
+				},
+				options: { ttlSec: 600 },
+			},
+		]);
+		// Tool input never leaves the server in the push payload.
+		expect(JSON.stringify(pushes[0]?.payload)).not.toContain("README.md");
+	});
+
+	it("pushes turn.done only to notifyOnDone subscriptions", () => {
+		const { harness, pushes } = collect();
+		harness.relay.handleAgentFrame(
+			"m1",
+			sessionEvent("s1", 1, { type: "turn.done", finishReason: "completed" }),
+		);
+
+		expect(pushes).toEqual([
+			{
+				payload: {
+					kind: "turn.done",
+					machineId: "m1",
+					machineName: "laptop",
+					sessionId: "s1",
+				},
+				options: { requireNotifyOnDone: true },
+			},
+		]);
+	});
+
+	it("pushes turn.error with the (trimmed) error text", () => {
+		const { harness, pushes } = collect();
+		harness.relay.handleAgentFrame(
+			"m1",
+			sessionEvent("s1", 1, { type: "turn.error", message: "  rate limited  " }),
+		);
+
+		expect(pushes).toEqual([
+			{
+				payload: {
+					kind: "turn.error",
+					machineId: "m1",
+					machineName: "laptop",
+					sessionId: "s1",
+					text: "rate limited",
+				},
+				options: { requireNotifyOnDone: true },
+			},
+		]);
+	});
+
+	it("does not push other chat events or replayed/duplicate events", () => {
+		const { harness, pushes } = collect();
+		harness.relay.handleAgentFrame("m1", sessionEvent("s1", 1));
+		harness.relay.handleAgentFrame(
+			"m1",
+			sessionEvent("s1", 2, { type: "turn.done", finishReason: "completed" }),
+		);
+		// Duplicate seq is dropped before the push hook.
+		harness.relay.handleAgentFrame(
+			"m1",
+			sessionEvent("s1", 2, { type: "turn.done", finishReason: "completed" }),
+		);
+
+		expect(pushes).toHaveLength(1);
+	});
+
+	it("falls back to the machine id when the registry has no view yet", () => {
+		const pushes: Array<{ payload: PushPayload; options?: PushSendOptions }> = [];
+		const harness = makeHarness({
+			push: (payload, options) => pushes.push({ payload, ...(options ? { options } : {}) }),
+		});
+		connect(harness);
+		harness.relay.handleAgentFrame("m1", approvalRequested("appr_2", "s1"));
+
+		expect(pushes[0]?.payload.machineName).toBe("m1");
 	});
 });

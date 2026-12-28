@@ -80,7 +80,7 @@ describe("browser → server frames", () => {
 			{ t: "command", id: "c_1", machineId: "m_1", params: {} },
 			{ t: "approval.respond", machineId: "m_1", approvalId: "approval_1" },
 			{ t: "ping" },
-			{ t: "welcome", protocolVersion: "1", user: { name: "admin" } },
+			{ t: "welcome", protocolVersion: "1", user: { username: "admin" } },
 			{ t: "nope" },
 			null,
 			undefined,

@@ -22,9 +22,7 @@ function render(view: MachineView = machine): string {
 			machine: view,
 			selected: false,
 			onSelect: () => {},
-			onRotateToken: () => {},
-			onRevoke: () => {},
-			onViewAudit: () => {},
+			menuItems: [],
 		}),
 	);
 }
@@ -37,5 +35,11 @@ describe("MachineCard", () => {
 		// Workspaces belong to sessions, not to the PC connection.
 		expect(html).not.toContain("cline-remote");
 		expect(html).not.toContain("C:\\Users\\me");
+	});
+
+	it("exposes the actions button as a menu trigger", () => {
+		const html = render();
+		expect(html).toContain('aria-haspopup="menu"');
+		expect(html).toContain('aria-label="Actions for Toms-Laptop"');
 	});
 });

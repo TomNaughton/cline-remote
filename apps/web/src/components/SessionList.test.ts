@@ -10,12 +10,14 @@ const mocks = vi.hoisted(() => ({
 		sessionsByMachine: {} as Record<string, SessionSummary[]>,
 		activeSessionId: undefined as string | undefined,
 		chat: { streaming: false },
+		searchStatusByMachine: {} as Record<string, string>,
 		actions: {
 			selectSession: vi.fn(),
 			newSession: vi.fn(),
 			deleteSession: vi.fn(),
 			refreshSessions: vi.fn(),
 			pushToast: vi.fn(),
+			searchSessions: vi.fn(async () => []),
 		},
 	},
 }));
@@ -80,5 +82,14 @@ describe("SessionList", () => {
 		const html = renderSessions([{ sessionId: "s4", title: "Loose session" }]);
 		expect(html).toContain("No workspace");
 		expect(html).toContain("Loose session");
+	});
+
+	it("renders the session filter input above the session list", () => {
+		const html = renderSessions([{ sessionId: "s1", title: "First session" }]);
+		expect(html).toContain('placeholder="Filter sessions…"');
+		expect(html).toContain('aria-label="Filter sessions"');
+		expect(html.indexOf('aria-label="Filter sessions"')).toBeLessThan(
+			html.indexOf("First session"),
+		);
 	});
 });

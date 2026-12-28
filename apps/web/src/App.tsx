@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { AppShell } from "./components/AppShell";
 import { LoginView } from "./components/LoginView";
+import { registerPushServiceWorker } from "./lib/push";
 import { useAppStore } from "./lib/store";
 
 export function App() {
@@ -9,6 +10,8 @@ export function App() {
 
 	useEffect(() => {
 		void boot();
+		// Keep the push service worker registered so existing subscriptions still receive pushes.
+		void registerPushServiceWorker();
 	}, [boot]);
 
 	if (authStatus === "unknown") {

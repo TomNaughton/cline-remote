@@ -1,14 +1,31 @@
 import type { MachineView } from "@cline-remote/protocol";
 import { useEffect, useState } from "react";
 import { type AuditEntryView, api, HttpError } from "../api/http";
+import { copyWithFeedback } from "../lib/clipboard";
+import { type ContextMenuItem, openContextMenuFromEvent } from "../lib/context-menu";
 import { formatRelativeTime, shortId, truncate } from "../lib/format";
+import { can } from "../lib/roles";
 import { useAppStore } from "../lib/store";
 import { AddMachineDialog, DialogFrame, TokenDetailsView } from "./AddMachineDialog";
+import { ConnectorsDialog } from "./ConnectorsDialog";
+import { CustomisationDialog } from "./CustomisationDialog";
+import { LocalModelsDialog } from "./LocalModelsDialog";
 import { MachineCard } from "./MachineCard";
+import { McpDialog } from "./McpDialog";
+import { ProvidersDialog } from "./ProvidersDialog";
+import { SchedulesDialog } from "./SchedulesDialog";
+
+function auditEntryText(entry: AuditEntryView): string {
+	const parts = [`${new Date(entry.ts).toISOString()} ${entry.action} (${entry.actor})`];
+	if (entry.sessionId !== undefined) parts.push(`session ${entry.sessionId}`);
+	if (entry.detail !== undefined) parts.push(entry.detail);
+	return parts.join(" · ");
+}
 
 function AuditDialog({ machine, onClose }: { machine: MachineView; onClose: () => void }) {
 	const [entries, setEntries] = useState<AuditEntryView[] | undefined>(undefined);
 	const [error, setError] = useState<string | undefined>(undefined);
+	const pushToast = useAppStore((state) => state.actions.pushToast);
 
 	useEffect(() => {
 		let cancelled = false;
@@ -49,6 +66,21 @@ function AuditDialog({ machine, onClose }: { machine: MachineView; onClose: () =
 						<li
 							key={entry.id}
 							className="rounded-md border border-slate-800 bg-slate-950/60 px-2.5 py-1.5 text-xs"
+							onContextMenu={(event) =>
+								openContextMenuFromEvent(
+									event,
+									[
+										{
+											type: "item",
+											id: "copy-entry",
+											label: "Copy audit entry",
+											onSelect: () =>
+												copyWithFeedback(auditEntryText(entry), "audit entry", pushToast),
+										},
+									],
+									{ ariaLabel: "Audit entry actions" },
+								)
+							}
 						>
 							<div className="flex items-center justify-between gap-2">
 								<span className="truncate font-mono text-slate-200">{entry.action}</span>
@@ -114,9 +146,13 @@ interface RotateResult {
 	connectCommand: string;
 }
 
-/** Sidebar "Machines" section: cards + add/rotate/revoke/audit dialogs. */
-export function MachineList({ onNavigate }: { onNavigate?: () => void }) {
+/**
+ * Sidebar "Machines" section: cards + add/rotate/revoke/audit dialogs. Selecting a machine keeps
+ * the sidebar (mobile drawer) open — the sessions for that machine are listed right below it.
+ */
+export function MachineList() {
 	const machines = useAppStore((state) => state.machines);
+	const role = useAppStore((state) => state.auth.user?.role);
 	const selectedMachineId = useAppStore((state) => state.selectedMachineId);
 	const selectMachine = useAppStore((state) => state.actions.selectMachine);
 	const refreshMachines = useAppStore((state) => state.actions.refreshMachines);
@@ -127,6 +163,12 @@ export function MachineList({ onNavigate }: { onNavigate?: () => void }) {
 	const [revoking, setRevoking] = useState<MachineView | undefined>(undefined);
 	const [revokePending, setRevokePending] = useState(false);
 	const [auditTarget, setAuditTarget] = useState<MachineView | undefined>(undefined);
+	const [customiseTarget, setCustomiseTarget] = useState<MachineView | undefined>(undefined);
+	const [mcpTarget, setMcpTarget] = useState<MachineView | undefined>(undefined);
+	const [providersTarget, setProvidersTarget] = useState<MachineView | undefined>(undefined);
+	const [localModelsTarget, setLocalModelsTarget] = useState<MachineView | undefined>(undefined);
+	const [connectorsTarget, setConnectorsTarget] = useState<MachineView | undefined>(undefined);
+	const [schedulesTarget, setSchedulesTarget] = useState<MachineView | undefined>(undefined);
 
 	const handleRotate = async (machine: MachineView) => {
 		try {
@@ -160,29 +202,115 @@ export function MachineList({ onNavigate }: { onNavigate?: () => void }) {
 		}
 	};
 
+	const manageMachines = can(role, "machines.manage");
+	const mutateSettings = can(role, "settings.mutate");
+
+	const machineMenuItems = (machine: MachineView): ContextMenuItem[] => {
+		const items: ContextMenuItem[] = [];
+		if (mutateSettings) {
+			items.push(
+				{
+					type: "item",
+					id: "customise",
+					label: "Customise",
+					onSelect: () => setCustomiseTarget(machine),
+				},
+				{
+					type: "item",
+					id: "mcp",
+					label: "MCP servers",
+					onSelect: () => setMcpTarget(machine),
+				},
+				{
+					type: "item",
+					id: "providers",
+					label: "Providers & account",
+					onSelect: () => setProvidersTarget(machine),
+				},
+				{
+					type: "item",
+					id: "local-models",
+					label: "Local models (Ollama / LM Studio)",
+					onSelect: () => setLocalModelsTarget(machine),
+				},
+				{
+					type: "item",
+					id: "connectors",
+					label: "Chat connectors",
+					onSelect: () => setConnectorsTarget(machine),
+				},
+				{
+					type: "item",
+					id: "schedules",
+					label: "Schedules",
+					onSelect: () => setSchedulesTarget(machine),
+				},
+			);
+		}
+		if (manageMachines) {
+			items.push(
+				{
+					type: "item",
+					id: "rotate",
+					label: "Rotate token",
+					onSelect: () => void handleRotate(machine),
+				},
+				{
+					type: "item",
+					id: "audit",
+					label: "View audit",
+					onSelect: () => setAuditTarget(machine),
+				},
+			);
+		}
+		items.push({
+			type: "item",
+			id: "copy-id",
+			label: "Copy machine ID",
+			onSelect: () => copyWithFeedback(machine.id, "machine ID", pushToast),
+		});
+		if (manageMachines) {
+			items.push(
+				{ type: "separator" },
+				{
+					type: "item",
+					id: "revoke",
+					label: "Revoke",
+					danger: true,
+					onSelect: () => setRevoking(machine),
+				},
+			);
+		}
+		return items;
+	};
+
 	return (
 		<section className="border-b border-slate-800">
 			<div className="flex items-center justify-between px-4 py-3">
 				<h2 className="text-sm font-semibold uppercase tracking-wide text-slate-400">Machines</h2>
-				<button
-					type="button"
-					onClick={() => setAddOpen(true)}
-					className="inline-flex items-center rounded-md border border-slate-700 px-2 py-1 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-slate-100 pointer-coarse:min-h-11"
-				>
-					+ Add
-				</button>
+				{manageMachines && (
+					<button
+						type="button"
+						onClick={() => setAddOpen(true)}
+						className="inline-flex items-center rounded-md border border-slate-700 px-2 py-1 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-slate-100 pointer-coarse:min-h-11"
+					>
+						+ Add
+					</button>
+				)}
 			</div>
 			<div className="space-y-2 px-3 pb-3">
 				{machines.length === 0 && (
 					<div className="rounded-lg border border-dashed border-slate-800 px-3 py-4 text-center text-xs text-slate-500">
 						<p>No machines paired yet.</p>
-						<button
-							type="button"
-							onClick={() => setAddOpen(true)}
-							className="mt-2 w-full rounded-md border border-slate-700 px-2 py-1 font-medium text-slate-300 hover:bg-slate-800 hover:text-slate-100 pointer-coarse:min-h-11"
-						>
-							Add a machine
-						</button>
+						{manageMachines && (
+							<button
+								type="button"
+								onClick={() => setAddOpen(true)}
+								className="mt-2 w-full rounded-md border border-slate-700 px-2 py-1 font-medium text-slate-300 hover:bg-slate-800 hover:text-slate-100 pointer-coarse:min-h-11"
+							>
+								Add a machine
+							</button>
+						)}
 					</div>
 				)}
 				{machines.map((machine) => (
@@ -190,18 +318,13 @@ export function MachineList({ onNavigate }: { onNavigate?: () => void }) {
 						key={machine.id}
 						machine={machine}
 						selected={machine.id === selectedMachineId}
-						onSelect={() => {
-							void selectMachine(machine.id);
-							onNavigate?.();
-						}}
-						onRotateToken={() => void handleRotate(machine)}
-						onRevoke={() => setRevoking(machine)}
-						onViewAudit={() => setAuditTarget(machine)}
+						onSelect={() => void selectMachine(machine.id)}
+						menuItems={machineMenuItems(machine)}
 					/>
 				))}
 			</div>
 
-			<AddMachineDialog open={addOpen} onClose={() => setAddOpen(false)} />
+			{manageMachines && <AddMachineDialog open={addOpen} onClose={() => setAddOpen(false)} />}
 
 			{rotateResult !== undefined && (
 				<DialogFrame
@@ -244,6 +367,39 @@ export function MachineList({ onNavigate }: { onNavigate?: () => void }) {
 
 			{auditTarget !== undefined && (
 				<AuditDialog machine={auditTarget} onClose={() => setAuditTarget(undefined)} />
+			)}
+
+			{customiseTarget !== undefined && (
+				<CustomisationDialog
+					machine={customiseTarget}
+					onClose={() => setCustomiseTarget(undefined)}
+				/>
+			)}
+
+			{mcpTarget !== undefined && (
+				<McpDialog machine={mcpTarget} onClose={() => setMcpTarget(undefined)} />
+			)}
+
+			{providersTarget !== undefined && (
+				<ProvidersDialog machine={providersTarget} onClose={() => setProvidersTarget(undefined)} />
+			)}
+
+			{localModelsTarget !== undefined && (
+				<LocalModelsDialog
+					machine={localModelsTarget}
+					onClose={() => setLocalModelsTarget(undefined)}
+				/>
+			)}
+
+			{connectorsTarget !== undefined && (
+				<ConnectorsDialog
+					machine={connectorsTarget}
+					onClose={() => setConnectorsTarget(undefined)}
+				/>
+			)}
+
+			{schedulesTarget !== undefined && (
+				<SchedulesDialog machine={schedulesTarget} onClose={() => setSchedulesTarget(undefined)} />
 			)}
 		</section>
 	);

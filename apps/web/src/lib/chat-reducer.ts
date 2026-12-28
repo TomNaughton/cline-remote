@@ -1,4 +1,10 @@
-import type { ChatEvent, ChatMessage, ToolEventView, Usage } from "@cline-remote/protocol";
+import type {
+	ChatEvent,
+	ChatMessage,
+	PendingPromptView,
+	ToolEventView,
+	Usage,
+} from "@cline-remote/protocol";
 
 export interface ChatState {
 	messages: ChatMessage[];
@@ -9,15 +15,27 @@ export interface ChatState {
 	 * chunk yet (Cline-style "thinking" gap, also the whole mirrored turn of a VS Code session).
 	 */
 	streamingContent?: boolean;
+	/** Prompts queued / steered while a turn is running (replaced by `pending.prompts`). */
+	pendingPrompts: PendingPromptView[];
 	statusLine?: string;
 	lastUsage?: Usage;
 	lastError?: string;
+	/** Active agent-team progress banner state (set by `team.progress`, cleared on `turn.done`). */
+	team?: ChatTeamState;
+}
+
+/** Slim team banner state derived from `team.progress` snapshots. */
+export interface ChatTeamState {
+	teamName?: string;
+	summary?: unknown;
+	lifecycle?: unknown;
+	updatedAt: number;
 }
 
 const REDACTED_REASONING = "[reasoning redacted]";
 
 export function emptyChatState(): ChatState {
-	return { messages: [], streaming: false, streamingContent: false };
+	return { messages: [], streaming: false, streamingContent: false, pendingPrompts: [] };
 }
 
 function nextMessageId(state: ChatState, role: ChatMessage["role"]): string {
@@ -132,6 +150,8 @@ export function applyChatEvent(state: ChatState, event: ChatEvent): ChatState {
 				name: event.toolName,
 				state: "input-available" as const,
 				...(event.input !== undefined ? { input: event.input } : {}),
+				...(event.agentId !== undefined ? { agentId: event.agentId } : {}),
+				...(event.teamRole !== undefined ? { teamRole: event.teamRole } : {}),
 			};
 			return {
 				...upsertToolEvent(
@@ -145,7 +165,11 @@ export function applyChatEvent(state: ChatState, event: ChatEvent): ChatState {
 		}
 
 		case "tool.updated": {
-			const fields = { ...(event.output !== undefined ? { output: event.output } : {}) };
+			const fields = {
+				...(event.output !== undefined ? { output: event.output } : {}),
+				...(event.agentId !== undefined ? { agentId: event.agentId } : {}),
+				...(event.teamRole !== undefined ? { teamRole: event.teamRole } : {}),
+			};
 			return {
 				...upsertToolEvent(
 					state,
@@ -165,10 +189,12 @@ export function applyChatEvent(state: ChatState, event: ChatEvent): ChatState {
 
 		case "tool.completed": {
 			const fields: Pick<ToolEventView, "state"> &
-				Partial<Pick<ToolEventView, "output" | "error">> = {
+				Partial<Pick<ToolEventView, "output" | "error" | "agentId" | "teamRole">> = {
 				state: event.status === "failed" ? "output-error" : "output-available",
 				...(event.output !== undefined ? { output: event.output } : {}),
 				...(event.error !== undefined ? { error: event.error } : {}),
+				...(event.agentId !== undefined ? { agentId: event.agentId } : {}),
+				...(event.teamRole !== undefined ? { teamRole: event.teamRole } : {}),
 			};
 			return {
 				...upsertToolEvent(
@@ -194,6 +220,21 @@ export function applyChatEvent(state: ChatState, event: ChatEvent): ChatState {
 			};
 
 		case "notice":
+			if (event.kind === "compaction_summary") {
+				// Compaction dividers live in the transcript (like checkpoint markers), not the status line.
+				return {
+					...state,
+					messages: [
+						...state.messages,
+						{
+							id: nextMessageId(state, "meta"),
+							role: "meta",
+							text: event.text,
+							kind: "compaction_summary",
+						},
+					],
+				};
+			}
 			return { ...state, statusLine: event.text };
 
 		case "turn.done":
@@ -202,6 +243,7 @@ export function applyChatEvent(state: ChatState, event: ChatEvent): ChatState {
 				streaming: false,
 				streamingContent: false,
 				statusLine: undefined,
+				team: undefined,
 				...(event.usage !== undefined ? { lastUsage: event.usage } : {}),
 			};
 
@@ -226,6 +268,20 @@ export function applyChatEvent(state: ChatState, event: ChatEvent): ChatState {
 		case "session.ended":
 			return { ...state, streaming: false, streamingContent: false };
 
+		case "pending.prompts":
+			return { ...state, pendingPrompts: event.prompts };
+
+		case "team.progress":
+			return {
+				...state,
+				team: {
+					teamName: event.teamName,
+					summary: event.summary,
+					lifecycle: event.lifecycle,
+					updatedAt: Date.now(),
+				},
+			};
+
 		case "message.upsert": {
 			// A settled, complete message from the transcript mirror: content is not streaming
 			// (the turn keeps its `streaming` flag until a session.status event flips it).
@@ -241,6 +297,27 @@ export function applyChatEvent(state: ChatState, event: ChatEvent): ChatState {
 						...state.messages.slice(index + 1),
 					],
 				};
+			}
+			// A submitted queued prompt arrives as a user message: replace the matching optimistic
+			// local echo (same text, most recent first) instead of duplicating it.
+			if (incoming.role === "user") {
+				const optimisticIndex = state.messages.findLastIndex(
+					(message) =>
+						message.role === "user" &&
+						message.id.startsWith("local_") &&
+						message.text === incoming.text,
+				);
+				if (optimisticIndex >= 0) {
+					return {
+						...state,
+						streamingContent: false,
+						messages: [
+							...state.messages.slice(0, optimisticIndex),
+							incoming,
+							...state.messages.slice(optimisticIndex + 1),
+						],
+					};
+				}
 			}
 			return { ...state, streamingContent: false, messages: [...state.messages, incoming] };
 		}
@@ -263,5 +340,6 @@ export function hydrate(messages: ChatMessage[]): ChatState {
 		})),
 		streaming: false,
 		streamingContent: false,
+		pendingPrompts: [],
 	};
 }
