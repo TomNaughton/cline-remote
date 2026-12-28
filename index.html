@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>Cline Remote — Control Cline from any browser</title>
+	<meta name="description" content="Run Cline on your own machines and manage sessions from your phone, tablet or laptop. Install on Windows or self-host with Docker.">
+	<link rel="icon" href="site/bot.svg">
+	<link rel="stylesheet" href="site/style.css">
+</head>
+<body>
+	<svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
+		<symbol id="github" viewBox="0 0 24 24">
+			<path fill="currentColor" stroke="none" d="M12 .5a11.8 11.8 0 0 0-3.73 23c.59.11.81-.26.81-.57v-2.22c-3.29.72-3.98-1.4-3.98-1.4-.54-1.37-1.31-1.73-1.31-1.73-1.08-.74.08-.72.08-.72 1.19.08 1.82 1.22 1.82 1.22 1.06 1.81 2.78 1.29 3.45.98.1-.76.41-1.29.75-1.59-2.63-.3-5.39-1.31-5.39-5.84 0-1.29.46-2.35 1.22-3.18-.12-.3-.53-1.51.12-3.14 0 0 1-.32 3.25 1.21a11.3 11.3 0 0 1 5.92 0c2.26-1.53 3.25-1.21 3.25-1.21.65 1.63.24 2.84.12 3.14a4.58 4.58 0 0 1 1.22 3.18c0 4.54-2.77 5.54-5.41 5.83.43.37.81 1.09.81 2.2v3.27c0 .32.22.69.82.57A11.8 11.8 0 0 0 12 .5Z"/>
+		</symbol>
+		<symbol id="arrow" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+		<symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></symbol>
+	</svg>
+	<header>
+		<nav class="wrap" aria-label="Main">
+			<a class="brand" href="./"><img src="site/bot.svg" width="36" height="36" alt="">Cline Remote</a>
+			<a href="#features">Features</a>
+			<a href="#setup">Quickstart</a>
+			<a href="https://github.com/TomNaughton/cline-remote/blob/main/README.md">Docs <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+			<a class="source" href="https://github.com/TomNaughton/cline-remote"><svg aria-hidden="true"><use href="#github"/></svg> GitHub</a>
+		</nav>
+	</header>
+	<main class="wrap">
+		<section class="hero" aria-labelledby="title">
+			<div>
+				<div class="status">Self-hosted · Open source</div>
+				<h1 id="title">Cline <span>Remote</span></h1>
+				<p>Control Cline sessions on your own machines from any browser. Start tasks, follow progress, and approve changes from anywhere.</p>
+				<div class="actions">
+					<a class="button primary" href="https://github.com/TomNaughton/cline-remote/releases/latest/download/ClineRemote-Setup-x64.exe"><svg aria-hidden="true"><use href="#download"/></svg>Download for Windows</a>
+					<a class="button" href="#docker"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m4 5 7 7-7 7m9 0h8"/></svg>Docker setup</a>
+				</div>
+				<small>Windows x64 <b>·</b> <a href="https://github.com/TomNaughton/cline-remote/releases">All releases ↗</a></small>
+			</div>
+			<img class="art" src="site/remote.webp" width="1536" height="1024" alt="Pixel art of a computer running Cline connected to a smartphone">
+		</section>
+		<section id="features" aria-label="Features">
+			<article>
+				<svg aria-hidden="true" viewBox="0 0 32 32"><rect x="2" y="4" width="28" height="23" rx="3"/><path d="m8 11 5 5-5 5m9 0h6"/></svg>
+				<h2>Live sessions</h2>
+				<p>Watch Cline work in real time. Send a follow-up prompt or stop a running task from your browser.</p>
+			</article>
+			<article>
+				<svg aria-hidden="true" viewBox="0 0 32 32"><rect x="10" y="2" width="12" height="9" rx="2"/><path d="M16 11v5M7 21v-5h18v5"/><rect x="2" y="21" width="10" height="8" rx="2"/><rect x="20" y="21" width="10" height="8" rx="2"/></svg>
+				<h2>Multiple machines</h2>
+				<p>Pair your laptop, workstation, and servers. Switch between their workspaces in one dashboard.</p>
+			</article>
+			<article>
+				<svg aria-hidden="true" viewBox="0 0 32 32"><path d="M16 2 4 7v8q0 9 12 15 12-6 12-15V7Z M11 16l4 4 7-8"/></svg>
+				<h2>Tool approvals</h2>
+				<p>Turn off auto-approval to review tool requests. Approve or reject each action from your phone.</p>
+			</article>
+		</section>
+		<section id="setup">
+			<h2>Quickstart</h2>
+			<details id="windows" name="platform" open>
+				<summary>Windows x64</summary>
+				<ol>
+					<li><a href="https://github.com/TomNaughton/cline-remote/releases/latest/download/ClineRemote-Setup-x64.exe">Download and run the installer</a>. Select both Website and Relay to run Cline and the dashboard on this PC.</li>
+					<li>Choose an admin password and select <strong>Save and start</strong>. The relay pairs automatically.</li>
+					<li>Open the tray menu, select <strong>Open Cline Remote</strong>, and sign in as <code>admin</code>. Choose your machine and select <strong>+ New session</strong>.</li>
+				</ol>
+				<a href="https://github.com/TomNaughton/cline-remote/blob/main/desktop/README.md">Windows setup guide ↗</a>
+			</details>
+			<details id="docker" name="platform">
+				<summary>Docker Compose</summary>
+				<ol>
+					<li>With Docker Engine 24+ and Compose v2 installed, run these commands in a Bash shell.
+						<pre><code>git clone https://github.com/TomNaughton/cline-remote.git
+cd cline-remote
+cp .env.example .env</code></pre>
+					</li>
+					<li>Set <code>CLINE_REMOTE_ADMIN_PASSWORD</code> in <code>.env</code> to a long random password. Start the server.
+						<pre><code>docker compose up -d --build</code></pre>
+					</li>
+					<li>Open <a href="http://localhost:8080">localhost:8080</a> and sign in as <code>admin</code>. Under <strong>Machines → Add</strong>, generate a pairing token and copy it before closing the dialog.</li>
+					<li>Follow the <a href="https://github.com/TomNaughton/cline-remote/blob/main/README.md#quickstart-single-host-2-minutes">agent setup instructions</a> on the machine running Cline. Select the paired machine and choose <strong>+ New session</strong>.</li>
+				</ol>
+			</details>
+			<p>New sessions approve tools automatically. Uncheck <strong>Auto-approve tools</strong> before sending your first prompt to review each request. For access beyond localhost, <a href="https://github.com/TomNaughton/cline-remote/blob/main/README.md#exposing-it-safely">configure HTTPS</a> first.</p>
+		</section>
+	</main>
+	<footer class="wrap"><a href="./">Cline Remote</a><a href="https://github.com/TomNaughton/cline-remote/issues">Issues ↗</a><a href="https://github.com/TomNaughton/cline-remote/releases">Releases ↗</a></footer>
+	<script>
+		const docker = document.getElementById("docker")
+		function showDocker() {
+			if (location.hash === "#docker") {
+				docker.open = true
+				docker.scrollIntoView()
+			}
+		}
+		document.querySelector('a[href="#docker"]').addEventListener("click", () => {
+			docker.open = true
+		})
+		window.addEventListener("hashchange", showDocker)
+		showDocker()
+	</script>
+</body>
+</html>
