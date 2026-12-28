@@ -142,7 +142,7 @@ export function ApprovalModal({
 							type="button"
 							onClick={() => void selectSession(machineId, sessionId)}
 							title="Open this session"
-							className="mt-1 block max-w-full truncate text-left text-xs text-slate-400 hover:text-sky-300 hover:underline"
+							className="mt-1 block max-w-full truncate text-left text-xs text-slate-400 hover:text-mint-300 hover:underline"
 						>
 							{machineName} · {sessionTitle}
 						</button>
@@ -214,7 +214,7 @@ export function ApprovalModal({
 								maxLength={2000}
 								placeholder="e.g. wrong file"
 								disabled={submitting}
-								className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:border-sky-500 focus:ring-2 focus:ring-sky-500/30 disabled:opacity-60 pointer-coarse:min-h-11"
+								className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:border-mint-500 focus:ring-2 focus:ring-mint-500/30 disabled:opacity-60 pointer-coarse:min-h-11"
 							/>
 						</div>
 					)}

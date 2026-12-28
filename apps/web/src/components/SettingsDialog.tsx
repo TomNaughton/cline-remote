@@ -9,10 +9,10 @@ import { NotificationSettings } from "./NotificationSettings";
 export type SettingsTab = "defaults" | "composer" | "notifications";
 
 const CHECKBOX_CLASS =
-	"mt-0.5 h-4 w-4 shrink-0 accent-sky-500 disabled:cursor-not-allowed disabled:opacity-40 pointer-coarse:h-5 pointer-coarse:w-5";
+	"mt-0.5 h-4 w-4 shrink-0 accent-mint-500 disabled:cursor-not-allowed disabled:opacity-40 pointer-coarse:h-5 pointer-coarse:w-5";
 
 const SELECT_CLASS =
-	"rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-200 outline-none focus:border-sky-500 disabled:opacity-50 pointer-coarse:min-h-11";
+	"rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-200 outline-none focus:border-mint-500 disabled:opacity-50 pointer-coarse:min-h-11";
 
 const MODE_OPTIONS: Array<{ value: AppSettings["defaultMode"]; label: string }> = [
 	{ value: "act", label: "Act" },
@@ -134,7 +134,7 @@ export function SettingsDialog({
 							onClick={() => setTab(item.id)}
 							className={`rounded-md px-3 py-1.5 text-xs font-medium pointer-coarse:min-h-11 ${
 								tab === item.id
-									? "bg-sky-600/20 text-sky-200"
+									? "bg-mint-600/20 text-mint-200"
 									: "text-slate-400 hover:bg-slate-800 hover:text-slate-100"
 							}`}
 						>

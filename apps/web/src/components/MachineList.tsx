@@ -345,7 +345,7 @@ export function MachineList() {
 							<button
 								type="button"
 								onClick={() => setRotateResult(undefined)}
-								className="rounded-lg bg-sky-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-sky-500 pointer-coarse:min-h-11"
+								className="rounded-lg bg-mint-400 px-3 py-1.5 text-sm font-semibold text-on-mint hover:bg-mint-200 pointer-coarse:min-h-11"
 							>
 								Done
 							</button>

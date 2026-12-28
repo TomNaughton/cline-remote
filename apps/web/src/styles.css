@@ -1,5 +1,35 @@
 @import "tailwindcss";
 
+/* Match the tray palette in desktop/src/ui.rs. */
+@theme {
+	--font-sans: "Segoe UI", system-ui, sans-serif;
+
+	--color-slate-950: #050b16;
+	--color-slate-900: #0b1424;
+	--color-slate-800: #202c40;
+	--color-slate-700: #344058;
+	--color-slate-600: #647691;
+	--color-slate-500: #91a4bf;
+	--color-slate-400: #acbbd0;
+	--color-slate-300: #cbd6e7;
+	--color-slate-200: #e3ebf8;
+	--color-slate-100: #f6f9ff;
+	--color-slate-50: var(--color-slate-100);
+
+	--color-mint-100: #cbffef;
+	--color-mint-200: #91ffde;
+	--color-mint-300: #70ffd6;
+	--color-mint-400: #48ffcb;
+	--color-mint-500: var(--color-mint-400);
+	--color-mint-600: #32d9ab;
+	--color-mint-700: #21846d;
+	--color-mint-800: #165347;
+	--color-mint-900: #10382f;
+	--color-mint-950: #092720;
+	--color-button: #0c1423;
+	--color-on-mint: #021813;
+}
+
 @layer base {
 	html,
 	body,
@@ -75,7 +105,7 @@
 	margin: 0.125rem 0;
 }
 .markdown a {
-	color: var(--color-sky-400);
+	color: var(--color-mint-400);
 	text-decoration: underline;
 }
 .markdown strong {
@@ -124,10 +154,10 @@
 	margin: 0.75rem 0;
 }
 
-/* highlight.js token colors (dark palette matching the slate theme). */
+/* highlight.js token colors (dark palette matching the tray theme). */
 .hljs-comment,
 .hljs-quote {
-	color: #94a3b8;
+	color: var(--color-slate-400);
 	font-style: italic;
 }
 .hljs-keyword,
@@ -149,7 +179,7 @@
 .hljs-title,
 .hljs-section,
 .hljs-name {
-	color: #7dd3fc;
+	color: var(--color-mint-400);
 }
 .hljs-attr,
 .hljs-attribute,
@@ -159,10 +189,10 @@
 }
 .hljs-built_in,
 .hljs-type {
-	color: #67e8f9;
+	color: #90baff;
 }
 .hljs-meta {
-	color: #94a3b8;
+	color: var(--color-slate-400);
 }
 .hljs-deletion {
 	color: #fca5a5;

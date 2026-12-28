@@ -19,7 +19,7 @@ import { UsersDialog } from "./UsersDialog";
 const STATUS_DOT: Record<SocketStatus, string> = {
 	idle: "bg-slate-500",
 	connecting: "bg-amber-400 animate-pulse",
-	open: "bg-emerald-400",
+	open: "bg-mint-400",
 	reconnecting: "bg-amber-400 animate-pulse",
 	closed: "bg-red-500",
 };
@@ -125,7 +125,10 @@ export function AppShell() {
 							<path d="M4 6h16M4 12h16M4 18h16" />
 						</svg>
 					</button>
-					<span className="shrink-0 text-sm font-semibold tracking-tight">Cline Remote</span>
+					<span className="flex shrink-0 items-center gap-2 text-base font-semibold tracking-tight">
+						<img src="/icon.svg" alt="" width="24" height="24" />
+						<span className="max-md:sr-only">Cline Remote</span>
+					</span>
 					{activeSessionTitle !== undefined && (
 						<span
 							title={activeSessionTitle}
@@ -138,7 +141,7 @@ export function AppShell() {
 						</span>
 					)}
 				</div>
-				<div className="flex shrink-0 items-center gap-3 text-xs text-slate-400">
+				<div className="flex shrink-0 items-center gap-1 text-xs md:gap-3 text-slate-400">
 					<span
 						role="status"
 						aria-label={STATUS_LABEL[socketStatus]}
@@ -170,7 +173,7 @@ export function AppShell() {
 							onClick={() => setUsersOpen(true)}
 							aria-label="Users"
 							title="Manage users"
-							className="inline-flex items-center rounded-md border border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-slate-100 pointer-coarse:min-h-11"
+							className="inline-flex items-center rounded-md border border-slate-700 bg-button px-2 py-1.5 text-xs font-medium text-slate-100 hover:bg-slate-800 hover:border-mint-400 md:px-3 pointer-coarse:min-h-11"
 						>
 							Users
 						</button>
@@ -181,7 +184,7 @@ export function AppShell() {
 							onClick={() => setSettingsTab("notifications")}
 							aria-label="Notification settings"
 							title="Notification settings"
-							className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-slate-100 pointer-coarse:min-h-11"
+							className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-button px-2 py-1.5 text-xs font-medium text-slate-100 hover:bg-slate-800 hover:border-mint-400 md:px-3 pointer-coarse:min-h-11"
 						>
 							<svg
 								viewBox="0 0 24 24"
@@ -202,7 +205,7 @@ export function AppShell() {
 						onClick={() => setSettingsTab("defaults")}
 						aria-label="Settings"
 						title="Settings"
-						className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-slate-100 pointer-coarse:min-h-11"
+						className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-button px-2 py-1.5 text-xs font-medium text-slate-100 hover:bg-slate-800 hover:border-mint-400 md:px-3 pointer-coarse:min-h-11"
 					>
 						<svg
 							viewBox="0 0 24 24"
@@ -221,7 +224,7 @@ export function AppShell() {
 					<button
 						type="button"
 						onClick={() => void logout()}
-						className="inline-flex items-center rounded-md border border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-slate-100 pointer-coarse:min-h-11"
+						className="inline-flex items-center rounded-md border border-slate-700 bg-button px-2 py-1.5 text-xs font-medium text-slate-100 hover:bg-slate-800 hover:border-mint-400 md:px-3 pointer-coarse:min-h-11"
 					>
 						Log out
 					</button>
@@ -251,7 +254,10 @@ export function AppShell() {
 							className="relative z-10 flex h-full w-80 max-w-[85vw] flex-col border-r border-slate-800 bg-slate-900 shadow-2xl outline-none"
 						>
 							<div className="flex h-12 shrink-0 items-center justify-between border-b border-slate-800 pl-4 pr-2">
-								<span className="text-sm font-semibold tracking-tight">Cline Remote</span>
+								<span className="flex shrink-0 items-center gap-2 text-base font-semibold tracking-tight">
+									<img src="/icon.svg" alt="" width="24" height="24" />
+									Cline Remote
+								</span>
 								<button
 									type="button"
 									onClick={closeDrawer}

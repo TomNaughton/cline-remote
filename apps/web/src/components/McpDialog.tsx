@@ -56,7 +56,7 @@ const TRANSPORT_LABEL: Record<McpServerView["transport"]["type"], string> = {
 };
 
 const STATUS_DOT: Record<NonNullable<McpServerView["status"]>, string> = {
-	ok: "bg-emerald-400",
+	ok: "bg-mint-400",
 	error: "bg-red-500",
 	unknown: "bg-slate-600",
 };
@@ -241,7 +241,7 @@ function SecretList({ label, keyPlaceholder, rows, onChange, onAdd, onRemove }: 
 								onChange={(event) => onChange(index, { key: event.target.value, stored: false })}
 								placeholder={keyPlaceholder}
 								aria-label={`${label} key`}
-								className="w-36 shrink-0 rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-sky-500 pointer-coarse:min-h-11"
+								className="w-36 shrink-0 rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-mint-500 pointer-coarse:min-h-11"
 							/>
 							<input
 								type="password"
@@ -249,7 +249,7 @@ function SecretList({ label, keyPlaceholder, rows, onChange, onAdd, onRemove }: 
 								onChange={(event) => onChange(index, { value: event.target.value })}
 								placeholder={row.stored ? "unchanged" : "value"}
 								aria-label={`${label} value`}
-								className="min-w-0 flex-1 rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-sky-500 pointer-coarse:min-h-11"
+								className="min-w-0 flex-1 rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-mint-500 pointer-coarse:min-h-11"
 							/>
 							<button
 								type="button"
@@ -655,7 +655,7 @@ export function McpDialog({ machine, onClose }: McpDialogProps) {
 						<button
 							type="button"
 							onClick={openAddForm}
-							className="rounded-md bg-sky-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-sky-500 pointer-coarse:min-h-11"
+							className="rounded-md bg-mint-400 px-2.5 py-1 text-xs font-semibold text-on-mint hover:bg-mint-200 pointer-coarse:min-h-11"
 						>
 							Add server
 						</button>
@@ -670,7 +670,7 @@ export function McpDialog({ machine, onClose }: McpDialogProps) {
 								? "border-red-900 bg-red-950/60 text-red-300"
 								: oauth.status === "done"
 									? "border-emerald-800 bg-emerald-950/50 text-emerald-300"
-									: "border-sky-800 bg-sky-950/40 text-sky-200"
+									: "border-mint-800 bg-mint-950/40 text-mint-200"
 						}`}
 					>
 						<span className="min-w-0 flex-1 break-words">{oauthSummary(oauth)}</span>
@@ -711,7 +711,7 @@ export function McpDialog({ machine, onClose }: McpDialogProps) {
 							onChange={(event) => setQuickArgs(event.target.value)}
 							placeholder="filesystem -- npx -y @modelcontextprotocol/server-filesystem ."
 							aria-label="MCP install arguments"
-							className="w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-sky-500 pointer-coarse:min-h-11"
+							className="w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-mint-500 pointer-coarse:min-h-11"
 						/>
 						{quickError !== undefined && (
 							<p role="alert" className="text-xs text-red-300">
@@ -729,7 +729,7 @@ export function McpDialog({ machine, onClose }: McpDialogProps) {
 							<button
 								type="submit"
 								disabled={installing}
-								className="rounded-md bg-sky-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-sky-500 disabled:opacity-50 pointer-coarse:min-h-11"
+								className="rounded-md bg-mint-400 px-2.5 py-1.5 text-xs font-semibold text-on-mint hover:bg-mint-200 disabled:opacity-50 pointer-coarse:min-h-11"
 							>
 								{installing ? "Installing…" : "Install"}
 							</button>
@@ -764,7 +764,7 @@ export function McpDialog({ machine, onClose }: McpDialogProps) {
 									disabled={form.editing}
 									onChange={(event) => updateForm("name", event.target.value)}
 									placeholder="filesystem"
-									className="mt-1 w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-sky-500 disabled:opacity-60 pointer-coarse:min-h-11"
+									className="mt-1 w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-mint-500 disabled:opacity-60 pointer-coarse:min-h-11"
 								/>
 							</div>
 							<div>
@@ -780,7 +780,7 @@ export function McpDialog({ machine, onClose }: McpDialogProps) {
 									onChange={(event) =>
 										updateForm("transport", event.target.value as ServerFormState["transport"])
 									}
-									className="mt-1 w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-200 outline-none focus:border-sky-500 pointer-coarse:min-h-11"
+									className="mt-1 w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-200 outline-none focus:border-mint-500 pointer-coarse:min-h-11"
 								>
 									<option value="stdio">stdio — local command</option>
 									<option value="streamableHttp">streamableHttp — remote HTTP</option>
@@ -803,7 +803,7 @@ export function McpDialog({ machine, onClose }: McpDialogProps) {
 										value={form.command}
 										onChange={(event) => updateForm("command", event.target.value)}
 										placeholder="npx"
-										className="mt-1 w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-sky-500 pointer-coarse:min-h-11"
+										className="mt-1 w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-mint-500 pointer-coarse:min-h-11"
 									/>
 								</div>
 								<div>
@@ -819,7 +819,7 @@ export function McpDialog({ machine, onClose }: McpDialogProps) {
 										onChange={(event) => updateForm("args", event.target.value)}
 										rows={3}
 										placeholder={"-y\n@modelcontextprotocol/server-filesystem\n."}
-										className="mt-1 w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-sky-500"
+										className="mt-1 w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-mint-500"
 									/>
 								</div>
 								<div>
@@ -834,7 +834,7 @@ export function McpDialog({ machine, onClose }: McpDialogProps) {
 										value={form.cwd}
 										onChange={(event) => updateForm("cwd", event.target.value)}
 										placeholder="/absolute/path"
-										className="mt-1 w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-sky-500 pointer-coarse:min-h-11"
+										className="mt-1 w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-mint-500 pointer-coarse:min-h-11"
 									/>
 								</div>
 								<SecretList
@@ -860,7 +860,7 @@ export function McpDialog({ machine, onClose }: McpDialogProps) {
 										value={form.url}
 										onChange={(event) => updateForm("url", event.target.value)}
 										placeholder="https://example.com/mcp"
-										className="mt-1 w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-sky-500 pointer-coarse:min-h-11"
+										className="mt-1 w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-mint-500 pointer-coarse:min-h-11"
 									/>
 								</div>
 								<SecretList
@@ -886,7 +886,7 @@ export function McpDialog({ machine, onClose }: McpDialogProps) {
 								value={form.autoApprove}
 								onChange={(event) => updateForm("autoApprove", event.target.value)}
 								placeholder="read_file, write_file"
-								className="mt-1 w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-sky-500 pointer-coarse:min-h-11"
+								className="mt-1 w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-mint-500 pointer-coarse:min-h-11"
 							/>
 						</div>
 
@@ -910,7 +910,7 @@ export function McpDialog({ machine, onClose }: McpDialogProps) {
 							<button
 								type="submit"
 								disabled={saving}
-								className="rounded-md bg-sky-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-sky-500 disabled:opacity-50 pointer-coarse:min-h-11"
+								className="rounded-md bg-mint-400 px-2.5 py-1.5 text-xs font-semibold text-on-mint hover:bg-mint-200 disabled:opacity-50 pointer-coarse:min-h-11"
 							>
 								{saving ? "Saving…" : form.editing ? "Save changes" : "Add server"}
 							</button>
@@ -994,7 +994,7 @@ export function McpDialog({ machine, onClose }: McpDialogProps) {
 														disabled={busy}
 														onChange={() => void handleToggle(server)}
 														aria-label={`Enable ${server.name}`}
-														className="h-4 w-4 accent-sky-500 disabled:opacity-40 pointer-coarse:h-5 pointer-coarse:w-5"
+														className="h-4 w-4 accent-mint-500 disabled:opacity-40 pointer-coarse:h-5 pointer-coarse:w-5"
 													/>
 													{server.disabled ? "Off" : "On"}
 												</label>
@@ -1031,7 +1031,7 @@ export function McpDialog({ machine, onClose }: McpDialogProps) {
 															busy || oauth?.status === "waiting" || oauth?.status === "starting"
 														}
 														onClick={() => void handleAuthorize(server)}
-														className="rounded-md border border-sky-700 px-2 py-1 text-xs font-medium text-sky-300 hover:bg-sky-950/50 disabled:opacity-50 pointer-coarse:min-h-11"
+														className="rounded-md border border-mint-700 px-2 py-1 text-xs font-medium text-mint-300 hover:bg-mint-950/50 disabled:opacity-50 pointer-coarse:min-h-11"
 													>
 														Authorize OAuth
 													</button>

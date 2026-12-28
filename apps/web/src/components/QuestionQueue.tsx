@@ -30,7 +30,7 @@ export function QuestionQueue() {
 			{count > 1 && (
 				<div
 					role="status"
-					className="pointer-events-none fixed left-1/2 top-14 z-[55] -translate-x-1/2 rounded-full border border-sky-700/70 bg-sky-950/95 px-3 py-1 text-xs font-semibold text-sky-200 shadow-lg"
+					className="pointer-events-none fixed left-1/2 top-14 z-[55] -translate-x-1/2 rounded-full border border-mint-700/70 bg-mint-950/95 px-3 py-1 text-xs font-semibold text-mint-200 shadow-lg"
 				>
 					{count} questions waiting
 				</div>

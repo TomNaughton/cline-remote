@@ -60,7 +60,7 @@ function MessageImages({ images }: { images: string[] }) {
 						type="button"
 						onClick={() => setActiveIndex(index)}
 						aria-label={`Open image ${index + 1}`}
-						className="overflow-hidden rounded-lg border border-sky-900/70 focus:outline-none focus:ring-2 focus:ring-sky-500/50"
+						className="overflow-hidden rounded-lg border border-mint-900/70 focus:outline-none focus:ring-2 focus:ring-mint-500/50"
 					>
 						<img
 							src={src}
@@ -166,7 +166,7 @@ export function MessageItem({ message, showCaret, onForkFromHere, teamSummary }:
 				{message.text.length > 0 && (
 					// biome-ignore lint/a11y/noStaticElementInteractions: right-click copy enhancement; text selection uses the native menu.
 					<div
-						className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-sm border border-sky-900/70 bg-sky-950/50 px-3.5 py-2 text-sm text-slate-100"
+						className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-sm border border-mint-900/70 bg-mint-950/50 px-3.5 py-2 text-sm text-slate-100"
 						onContextMenu={(event) =>
 							openContextMenuFromEvent(
 								event,

@@ -24,7 +24,7 @@ export function ContextMeter({ context }: { context: SessionContext | undefined 
 	const percent = Math.max(0, Math.round((used / max) * 100));
 	const tone = percent >= 90 ? "red" : percent >= 70 ? "amber" : "neutral";
 	const barClass =
-		tone === "red" ? "bg-red-500" : tone === "amber" ? "bg-amber-400" : "bg-sky-500/80";
+		tone === "red" ? "bg-red-500" : tone === "amber" ? "bg-amber-400" : "bg-mint-500/80";
 	const textClass =
 		tone === "red" ? "text-red-300" : tone === "amber" ? "text-amber-300" : "text-slate-400";
 

@@ -17,16 +17,21 @@ if (!$SkipStage) {
 }
 Invoke-BuildTool cargo @('build','--release','--locked')
 Copy-Item target/release/cline-remote.exe dist/
+Copy-Item cline.ico dist/
+# Inno Setup uses a separate bitmap in the wizard header.
 Add-Type -AssemblyName System.Drawing
-$image = [Drawing.Bitmap]::new(64,64)
-$g = [Drawing.Graphics]::FromImage($image)
-$g.Clear([Drawing.Color]::FromArgb(14,145,213))
-$g.TextRenderingHint = [Drawing.Text.TextRenderingHint]::AntiAliasGridFit
-$font = [Drawing.Font]::new("Segoe UI",34,[Drawing.FontStyle]::Bold)
-$g.DrawString('C',$font,[Drawing.Brushes]::White,10,0)
-$icon = [Drawing.Icon]::FromHandle($image.GetHicon())
-$stream = [IO.File]::Create("$PSScriptRoot\dist\cline.ico")
-try { $icon.Save($stream) } finally { $stream.Dispose(); $icon.Dispose(); $font.Dispose(); $g.Dispose(); $image.Dispose() }
+$robot = [Drawing.Icon]::new("$PSScriptRoot\cline.ico", 128, 128)
+$header = [Drawing.Bitmap]::new(164, 164, [Drawing.Imaging.PixelFormat]::Format24bppRgb)
+$graphics = [Drawing.Graphics]::FromImage($header)
+try {
+    $graphics.Clear([Drawing.ColorTranslator]::FromHtml('#050b16'))
+    $graphics.DrawIcon($robot, 18, 18)
+    $header.Save("$PSScriptRoot\dist\wizard-bot.bmp", [Drawing.Imaging.ImageFormat]::Bmp)
+} finally {
+    $graphics.Dispose()
+    $header.Dispose()
+    $robot.Dispose()
+}
 $iscc = "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
 if (!(Test-Path $iscc)) { $iscc = (Get-Command ISCC.exe).Source }
 Invoke-BuildTool $iscc @('/Q',"/DBuildId=$([DateTime]::UtcNow.ToString('yyyyMMddHHmmss'))",'setup.iss')

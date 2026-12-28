@@ -347,7 +347,7 @@ export function ConnectorsDialog({ machine, onClose }: ConnectorsDialogProps) {
 																	: undefined
 														}
 														autoComplete="off"
-														className="mt-1 w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-sky-500 pointer-coarse:min-h-11"
+														className="mt-1 w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-mint-500 pointer-coarse:min-h-11"
 													/>
 													{field.key === "baseUrl" && (
 														<p className="mt-1 break-all text-[11px] text-slate-500">
@@ -385,7 +385,7 @@ export function ConnectorsDialog({ machine, onClose }: ConnectorsDialogProps) {
 												<button
 													type="submit"
 													disabled={saving}
-													className="rounded-md bg-sky-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-sky-500 disabled:opacity-50 pointer-coarse:min-h-11"
+													className="rounded-md bg-mint-400 px-2.5 py-1.5 text-xs font-semibold text-on-mint hover:bg-mint-200 disabled:opacity-50 pointer-coarse:min-h-11"
 												>
 													{saving ? "Saving…" : "Save"}
 												</button>

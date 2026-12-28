@@ -32,37 +32,37 @@ const HTML_STYLES = `
 body {
   margin: 0;
   padding: 2rem 1rem;
-  background: #0f172a;
-  color: #e2e8f0;
-  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  background: #050b16;
+  color: #f6f9ff;
+  font-family: "Segoe UI", system-ui, sans-serif;
   line-height: 1.55;
 }
 main { max-width: 52rem; margin: 0 auto; display: flex; flex-direction: column; gap: 1rem; }
-h1 { font-size: 1.25rem; margin: 0 0 .5rem; color: #f8fafc; }
-.message { border: 1px solid #1e293b; border-radius: .75rem; padding: .75rem 1rem; }
-.message.user { background: #082f49; border-color: #0c4a6e; }
-.message.assistant { background: #111827; }
-.label { font-size: .75rem; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: #94a3b8; margin-bottom: .35rem; }
+h1 { font-size: 1.25rem; margin: 0 0 .5rem; color: #f6f9ff; }
+.message { border: 1px solid #202c40; border-radius: .75rem; padding: .75rem 1rem; }
+.message.user { background: #092720; border-color: #165347; }
+.message.assistant { background: #0b1424; }
+.label { font-size: .75rem; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: #acbbd0; margin-bottom: .35rem; }
 .bubble, .body { white-space: pre-wrap; overflow-wrap: anywhere; }
 .attachment { display: block; max-width: 100%; max-height: 24rem; border-radius: .5rem; margin-top: .5rem; }
 details.thinking { margin: .25rem 0 .5rem; }
-details.thinking summary { cursor: pointer; color: #94a3b8; font-size: .8rem; }
+details.thinking summary { cursor: pointer; color: #acbbd0; font-size: .8rem; }
 details.thinking pre { margin: .5rem 0 0; }
 pre {
   margin: .5rem 0;
   padding: .6rem .75rem;
-  background: #020617;
-  border: 1px solid #1e293b;
+  background: #050b16;
+  border: 1px solid #202c40;
   border-radius: .5rem;
   overflow-x: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-size: .8rem;
-  color: #cbd5e1;
+  color: #cbd6e7;
 }
-.tool { margin: .5rem 0; padding: .5rem .75rem; border: 1px solid #1e293b; border-radius: .5rem; background: #0b1220; }
-.tool-name { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .8rem; color: #7dd3fc; }
-.meta { margin: 0; color: #94a3b8; font-size: .8rem; font-style: italic; }
+.tool { margin: .5rem 0; padding: .5rem .75rem; border: 1px solid #202c40; border-radius: .5rem; background: #0c1423; }
+.tool-name { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .8rem; color: #48ffcb; }
+.meta { margin: 0; color: #acbbd0; font-size: .8rem; font-style: italic; }
 .error { margin: 0; padding: .6rem .75rem; border: 1px solid #7f1d1d; border-radius: .5rem; background: #450a0a; color: #fca5a5; font-size: .85rem; }
 `.trim();
 

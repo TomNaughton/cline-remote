@@ -147,7 +147,7 @@ function ModelRow({
 									)
 								}
 								disabled={busy}
-								className="max-w-32 rounded-md border border-slate-700 bg-slate-950 px-1.5 py-1 text-xs text-slate-200 outline-none focus:border-sky-500 disabled:opacity-50 pointer-coarse:min-h-11"
+								className="max-w-32 rounded-md border border-slate-700 bg-slate-950 px-1.5 py-1 text-xs text-slate-200 outline-none focus:border-mint-500 disabled:opacity-50 pointer-coarse:min-h-11"
 							>
 								<option value="">Default context</option>
 								{options.map((value) => (
@@ -171,7 +171,7 @@ function ModelRow({
 						onClick={onUse}
 						disabled={busy}
 						title={`Select ${model.id} in the composer (${RUNTIME_LABELS[runtimeId] ?? runtimeId})`}
-						className="rounded-md border border-sky-800 px-2 py-1 text-xs font-medium text-sky-300 hover:bg-sky-950/60 hover:text-sky-200 disabled:opacity-50 pointer-coarse:min-h-11"
+						className="rounded-md border border-mint-800 px-2 py-1 text-xs font-medium text-mint-300 hover:bg-mint-950/60 hover:text-mint-200 disabled:opacity-50 pointer-coarse:min-h-11"
 					>
 						Use this model
 					</button>
@@ -445,7 +445,7 @@ function RuntimeCard({ machine, runtime }: { machine: MachineView; runtime: Loca
 										className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800"
 									>
 										<div
-											className="h-full rounded-full bg-sky-500 transition-[width]"
+											className="h-full rounded-full bg-mint-500 transition-[width]"
 											style={{ width: `${pull.percent ?? 4}%` }}
 										/>
 									</div>
@@ -483,12 +483,12 @@ function RuntimeCard({ machine, runtime }: { machine: MachineView; runtime: Loca
 					placeholder={`Download a model (e.g. ${runtimeId === "ollama" ? "llama3.2:3b" : "qwen/qwen2.5-coder-7b"})`}
 					disabled={!runtime.running || busyKey !== undefined}
 					autoComplete="off"
-					className="min-w-0 flex-1 rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-sky-500 disabled:opacity-50 pointer-coarse:min-h-11"
+					className="min-w-0 flex-1 rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-mint-500 disabled:opacity-50 pointer-coarse:min-h-11"
 				/>
 				<button
 					type="submit"
 					disabled={!runtime.running || busyKey !== undefined || downloadModel.trim().length === 0}
-					className="rounded-md bg-sky-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-40 pointer-coarse:min-h-11"
+					className="rounded-md bg-mint-400 px-2.5 py-1.5 text-xs font-semibold text-on-mint hover:bg-mint-200 disabled:cursor-not-allowed disabled:opacity-40 pointer-coarse:min-h-11"
 				>
 					{busyKey?.startsWith("pull:") ? "Starting…" : "Download"}
 				</button>
@@ -511,7 +511,7 @@ function RuntimeCard({ machine, runtime }: { machine: MachineView; runtime: Loca
 							placeholder={placeholder}
 							autoComplete="off"
 							disabled={savingServer}
-							className="mt-1 w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-sky-500 disabled:opacity-60 pointer-coarse:min-h-11"
+							className="mt-1 w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-mint-500 disabled:opacity-60 pointer-coarse:min-h-11"
 						/>
 					</div>
 					<div>
@@ -526,7 +526,7 @@ function RuntimeCard({ machine, runtime }: { machine: MachineView; runtime: Loca
 							placeholder="•••• (set) — leave blank to keep"
 							autoComplete="off"
 							disabled={savingServer}
-							className="mt-1 w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-sky-500 disabled:opacity-60 pointer-coarse:min-h-11"
+							className="mt-1 w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-mint-500 disabled:opacity-60 pointer-coarse:min-h-11"
 						/>
 					</div>
 				</div>

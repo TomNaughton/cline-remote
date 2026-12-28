@@ -89,7 +89,7 @@ export function CheckpointRestoreDialog({
 							key={item.id}
 							className={`flex cursor-pointer gap-2 rounded-lg border px-3 py-2 ${
 								choice === item.id
-									? "border-sky-600 bg-sky-950/40"
+									? "border-mint-600 bg-mint-950/40"
 									: "border-slate-800 bg-slate-950/40 hover:border-slate-700"
 							}`}
 						>
@@ -100,7 +100,7 @@ export function CheckpointRestoreDialog({
 								checked={choice === item.id}
 								disabled={pending}
 								onChange={() => setChoice(item.id)}
-								className="mt-0.5 shrink-0 accent-sky-500"
+								className="mt-0.5 shrink-0 accent-mint-500"
 							/>
 							<span className="min-w-0">
 								<span className="block text-sm font-medium text-slate-200">{item.label}</span>

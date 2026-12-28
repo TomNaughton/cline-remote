@@ -42,7 +42,7 @@ export function MachineCard({ machine, selected, onSelect, menuItems }: MachineC
 		<div
 			className={`rounded-lg border transition ${
 				selected
-					? "border-sky-600/70 bg-slate-800/80"
+					? "border-mint-600/70 bg-slate-800/80"
 					: "border-slate-800 bg-slate-900/50 hover:border-slate-700 hover:bg-slate-800/50"
 			}`}
 			onContextMenu={(event: ReactMouseEvent<HTMLDivElement>) =>
@@ -66,7 +66,7 @@ export function MachineCard({ machine, selected, onSelect, menuItems }: MachineC
 						<span
 							title={machine.online ? "Online" : "Offline"}
 							className={`inline-block h-2 w-2 shrink-0 rounded-full ${
-								machine.online ? "bg-emerald-400" : "bg-slate-600"
+								machine.online ? "bg-mint-400" : "bg-slate-600"
 							}`}
 						/>
 						<span className="truncate text-sm font-semibold text-slate-100">{machine.name}</span>

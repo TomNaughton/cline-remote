@@ -80,7 +80,7 @@ export function NotificationSettings() {
 							checked={status.subscribed}
 							disabled={busy}
 							onChange={(event) => void handleEnable(event.target.checked)}
-							className="mt-0.5 h-4 w-4 shrink-0 accent-sky-500 disabled:cursor-not-allowed disabled:opacity-40 pointer-coarse:h-5 pointer-coarse:w-5"
+							className="mt-0.5 h-4 w-4 shrink-0 accent-mint-500 disabled:cursor-not-allowed disabled:opacity-40 pointer-coarse:h-5 pointer-coarse:w-5"
 						/>
 						<span className="text-sm text-slate-200">
 							Notifications on this device
@@ -95,7 +95,7 @@ export function NotificationSettings() {
 							checked={status.notifyOnDone}
 							disabled={busy || !status.subscribed}
 							onChange={(event) => void handleNotifyOnDone(event.target.checked)}
-							className="mt-0.5 h-4 w-4 shrink-0 accent-sky-500 disabled:cursor-not-allowed disabled:opacity-40 pointer-coarse:h-5 pointer-coarse:w-5"
+							className="mt-0.5 h-4 w-4 shrink-0 accent-mint-500 disabled:cursor-not-allowed disabled:opacity-40 pointer-coarse:h-5 pointer-coarse:w-5"
 						/>
 						<span className="text-sm text-slate-200">
 							Also notify when a turn finishes

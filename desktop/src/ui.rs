@@ -42,13 +42,21 @@ pub unsafe fn hover(child: HWND) {
     SetWindowSubclass(child, Some(hover_proc), 1, 0);
 }
 
-const PAPER: u32 = 0xffffff;
-const SURFACE: u32 = 0xfafafa;
-const INK: u32 = 0x27201c;
-const MUTED: u32 = 0x685e56;
-const LINE: u32 = 0xe3dfdc;
-const BLUE: u32 = 0xa56700;
-const TINT: u32 = 0xfaf3ed;
+// Keep site/style.css colors in RGB order and convert to Win32 COLORREF.
+const fn rgb(hex: u32) -> u32 {
+    hex.swap_bytes() >> 8
+}
+
+const BACKGROUND: u32 = rgb(0x050b16);
+pub const CARD: u32 = rgb(0x0b1424);
+pub const INK: u32 = rgb(0xf6f9ff);
+const MUTED: u32 = rgb(0xacbbd0);
+const LINE: u32 = rgb(0x202c40);
+const BORDER: u32 = rgb(0x344058);
+const MINT: u32 = rgb(0x48ffcb);
+const MINT_HOVER: u32 = rgb(0x91ffde);
+const ON_MINT: u32 = rgb(0x021813);
+const BUTTON: u32 = rgb(0x0c1423);
 const WIDTH: i32 = 340;
 const HEIGHT: i32 = 440;
 
@@ -214,29 +222,39 @@ unsafe fn text(dc: HDC, mut r: RECT, s: &str, size: i32, weight: i32, color: u32
     DeleteObject(font);
 }
 unsafe fn brand(dc: HDC, x: i32, y: i32, size: i32) {
-    let r = rect(x, y, x + size, y + size);
-    shape(dc, r, 6, 0xd28e07, 0xd28e07);
-    text(dc, r, "C", size * 2 / 3, 700, PAPER, true);
+    let icon = LoadImageW(GetModuleHandleW(nil()), LOGO, IMAGE_ICON, size, size, 0);
+    if !icon.is_null() {
+        DrawIconEx(dc, x, y, icon, size, size, 0, nil(), DI_NORMAL);
+        DestroyIcon(icon);
+    }
 }
+
+pub unsafe fn dark_title_bar(h: HWND) {
+    use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
+    let enabled = 1i32;
+    DwmSetWindowAttribute(
+        h,
+        DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+        (&enabled as *const i32).cast(),
+        size_of::<i32>() as u32,
+    );
+}
+
 unsafe fn draw(d: &DRAWITEMSTRUCT, panel: bool) {
     let dc = d.hDC;
     let r = d.rcItem;
     let id = d.CtlID;
     if d.CtlType == ODT_STATIC {
-        let surface = if id == 50 { SURFACE } else { PAPER };
+        let surface = if id == 50 { BACKGROUND } else { CARD };
         SetDCBrushColor(dc, surface);
         FillRect(dc, &r, GetStockObject(DC_BRUSH));
         let heading = matches!(id, 100 | 102 | 110 | 120);
-        let color = if matches!(id, 50 | 101 | 103 | 121 | 122) {
-            MUTED
-        } else {
-            INK
-        };
+        let color = if heading { INK } else { MUTED };
         text(
             dc,
             r,
             &field(GetParent(d.hwndItem), id as i32),
-            if heading { 16 } else { 15 },
+            16,
             if heading { 600 } else { 400 },
             color,
             false,
@@ -249,19 +267,21 @@ unsafe fn draw(d: &DRAWITEMSTRUCT, panel: bool) {
     ScreenToClient(d.hwndItem, &mut p);
     let hot = PtInRect(&r, p) != 0 || d.itemState & ODS_SELECTED != 0;
     let disabled = d.itemState & ODS_DISABLED != 0;
-    let ink = if disabled { 0x89817b } else { INK };
+    let ink = if disabled { MUTED } else { INK };
+    let primary = !disabled && (id == 60 || panel && id == 61);
+    let mint = if hot { MINT_HOVER } else { MINT };
     let mut buf = [0u16; 256];
     let n = GetWindowTextW(d.hwndItem, buf.as_mut_ptr(), 256);
     let title = String::from_utf16_lossy(&buf[..n as usize]);
     let bg = if panel || matches!(id,60..=64|90..=92) {
-        SURFACE
+        BACKGROUND
     } else {
-        PAPER
+        CARD
     };
     let brush = CreateSolidBrush(bg);
     FillRect(dc, &r, brush);
     DeleteObject(brush);
-    let hover = if hot && !disabled { 0xf1edea } else { bg };
+    let hover = if hot && !disabled { LINE } else { bg };
     let mid = r.bottom / 2;
     match id {
         10..=12 | 30..=32 | 70..=72 => {
@@ -269,84 +289,79 @@ unsafe fn draw(d: &DRAWITEMSTRUCT, panel: bool) {
             let track = if disabled {
                 LINE
             } else if checked {
-                BLUE
+                MINT
             } else {
-                0xbcb4ac
+                MUTED
             };
             let x = if checked { 22 } else { 6 };
             shape(dc, rect(3, mid - 9, 39, mid + 10), 10, track, track);
-            shape(dc, rect(x, mid - 6, x + 14, mid + 8), 7, PAPER, PAPER);
+            shape(
+                dc,
+                rect(x, mid - 6, x + 14, mid + 8),
+                7,
+                BACKGROUND,
+                BACKGROUND,
+            );
             text(
                 dc,
                 rect(48, 0, r.right, r.bottom),
                 &title,
-                14,
+                15,
                 400,
-                ink,
+                MUTED,
                 false,
             );
         }
         61..=65 if panel => {
-            shape(dc, r, 6, hover, hover);
+            let fill = if primary { mint } else { hover };
+            let label = if primary { ON_MINT } else { ink };
+            shape(dc, r, 8, fill, fill);
             let glyph = match id {
                 61 => "\u{e8a7}",
                 62 => "\u{e8a5}",
                 63 => "\u{e7e8}",
                 _ => "\u{e713}",
             };
-            text(dc, rect(8, 0, 30, r.bottom), glyph, 16, 400, ink, true);
+            text(dc, rect(8, 0, 30, r.bottom), glyph, 16, 400, label, true);
             text(
                 dc,
                 rect(41, 0, r.right, r.bottom),
                 &title,
-                15,
-                if id == 61 { 600 } else { 400 },
-                ink,
+                16,
+                if primary { 600 } else { 400 },
+                label,
                 false,
             );
         }
         _ => {
-            let primary = id == 60;
             let tab = (90..=92).contains(&id);
             let fill = if primary {
-                if hot {
-                    0x834e00
-                } else {
-                    BLUE
-                }
+                mint
             } else if tab && checked {
-                TINT
-            } else if hot && !disabled {
-                0xf1edea
+                ON_MINT
             } else if tab {
-                bg
+                hover
             } else {
-                PAPER
+                BUTTON
             };
-            let border = if primary || tab && checked {
-                BLUE
+            let border = if primary {
+                fill
+            } else if tab && checked || hot && !disabled {
+                MINT
             } else if tab {
                 fill
             } else {
-                LINE
+                BORDER
             };
-            shape(dc, r, 6, fill, border);
+            shape(dc, r, 8, fill, border);
             let fg = if primary {
-                PAPER
-            } else if !disabled && (panel || tab && checked) {
-                BLUE
+                ON_MINT
+            } else if !disabled && tab && checked {
+                MINT
             } else {
                 ink
             };
-            text(
-                dc,
-                r,
-                &title,
-                if panel { 14 } else { 15 },
-                if primary || tab { 600 } else { 400 },
-                fg,
-                true,
-            );
+            text(dc, r, &title, if panel { 15 } else { 16 }, 600, fg, true);
         }
     }
     if d.itemState & ODS_FOCUS != 0 && d.itemState & ODS_NOFOCUSRECT == 0 {
@@ -359,26 +374,26 @@ unsafe fn paint(h: HWND, panel: bool) {
     let dc = BeginPaint(h, &mut ps);
     let mut bounds = zeroed();
     GetClientRect(h, &mut bounds);
-    let brush = CreateSolidBrush(SURFACE);
+    let brush = CreateSolidBrush(BACKGROUND);
     FillRect(dc, &bounds, brush);
     DeleteObject(brush);
     if panel {
-        shape(dc, bounds, 11, SURFACE, LINE);
+        shape(dc, bounds, 11, BACKGROUND, LINE);
         brand(dc, 18, 15, 24);
         text(dc, rect(52, 10, 313, 43), APP, 16, 600, INK, false);
         for (i, title) in ["Website", "Relay"].iter().enumerate() {
             let y = 88 + i as i32 * 94;
-            shape(dc, rect(10, y, 330, y + 86), 9, PAPER, LINE);
+            shape(dc, rect(10, y, 330, y + 86), 9, CARD, LINE);
             text(dc, rect(22, y + 8, 182, y + 30), title, 15, 600, INK, false);
             let s = field(h, 50 + i as i32);
             let color = match s.as_str() {
-                "Running" | "Connected" => 0x508212,
-                "Stopped" => 0x999999,
-                _ => 0x005699,
+                "Running" | "Connected" => MINT,
+                "Stopped" => MUTED,
+                _ => rgb(0x90baff),
             };
             shape(dc, rect(23, y + 35, 31, y + 43), 4, color, color);
             let detail = if i == 0 && s == "Running" {
-                format!("Running · Port {}", field(h, 52))
+                format!("Running \u{b7} Port {}", field(h, 52))
             } else {
                 s
             };
@@ -406,7 +421,7 @@ unsafe fn paint(h: HWND, panel: bool) {
             INK,
             false,
         );
-        shape(dc, rect(16, 134, 572, 460), 10, PAPER, LINE);
+        shape(dc, rect(16, 134, 572, 460), 10, CARD, LINE);
         for id in 20..30 {
             let item = GetDlgItem(h, id);
             if !item.is_null() && GetWindowLongW(item, GWL_STYLE) as u32 & WS_VISIBLE != 0 {
@@ -414,7 +429,7 @@ unsafe fn paint(h: HWND, panel: bool) {
                 GetWindowRect(item, &mut r);
                 MapWindowPoints(nil(), h, &mut r as *mut RECT as _, 2);
                 InflateRect(&mut r, 7, 5);
-                shape(dc, r, 5, PAPER, LINE);
+                shape(dc, r, 5, CARD, BORDER);
             }
         }
     }
@@ -570,7 +585,7 @@ pub unsafe fn create(owner: HWND) -> HWND {
     }
     for (id, t, y) in [
         (61, "Open Cline Remote", 282),
-        (65, "Settings…", 317),
+        (65, "Settings", 317),
         (62, "View logs", 352),
         (63, "Quit Cline Remote", 397),
     ] {

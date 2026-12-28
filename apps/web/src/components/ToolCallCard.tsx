@@ -11,7 +11,7 @@ const MAX_JSON_BYTES = 20_000;
 type ToolState = ToolEventView["state"];
 
 const STATE_BADGE: Record<ToolState, { label: string; className: string }> = {
-	"input-available": { label: "running", className: "text-sky-300" },
+	"input-available": { label: "running", className: "text-mint-300" },
 	"output-available": { label: "completed", className: "text-emerald-400" },
 	"output-error": { label: "failed", className: "text-red-400" },
 };
@@ -89,7 +89,7 @@ function JsonBlock({ label, value }: { label: string; value: unknown }) {
 				<button
 					type="button"
 					onClick={() => setShowAll(true)}
-					className="mt-1 text-xs font-medium text-sky-400 hover:underline pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center"
+					className="mt-1 text-xs font-medium text-mint-400 hover:underline pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center"
 				>
 					Show all ({Math.round(new TextEncoder().encode(full).length / 1024)} kB)
 				</button>

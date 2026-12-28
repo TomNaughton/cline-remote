@@ -4,7 +4,7 @@ import { openContextMenuFromEvent } from "../lib/context-menu";
 import { type Toast, useAppStore } from "../lib/store";
 
 const TOAST_STYLES: Record<Toast["level"], string> = {
-	info: "border-sky-800 bg-sky-950/95 text-sky-200",
+	info: "border-mint-800 bg-mint-950/95 text-mint-200",
 	warn: "border-amber-700/70 bg-amber-950/95 text-amber-200",
 	error: "border-red-900 bg-red-950/95 text-red-200",
 };

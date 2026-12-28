@@ -12,6 +12,7 @@ use windows_sys::Win32::{
 };
 const APP: &str = "Cline Remote";
 const CLASS: &str = "ClineRemote.Tray.Manager.v1";
+const LOGO: *const u16 = 1 as _; // winresource application icon
 const ICON: u32 = WM_APP + 10;
 const OPEN: u32 = ICON + 1;
 const SHOW: u32 = ICON + 2;
@@ -173,7 +174,7 @@ impl App {
         );
         label(
             122,
-            "Get a token from Machines → Add on the other website.",
+            "On the other website, select Add under Machines to get a token.",
             316,
             body,
         );
@@ -495,7 +496,7 @@ impl App {
         data.uID = 1;
         data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
         data.uCallbackMessage = ICON;
-        data.hIcon = SendMessageW(self.h, WM_GETICON, ICON_BIG as usize, 0) as _;
+        data.hIcon = SendMessageW(self.h, WM_GETICON, ICON_SMALL as usize, 0) as _;
         if data.hIcon.is_null() {
             data.hIcon = LoadIconW(nil(), IDI_APPLICATION);
         }
@@ -632,17 +633,9 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
     match m {
         WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT => {
             let dc = w as HDC;
-            let id = GetDlgCtrlID(l as HWND);
-            SetTextColor(
-                dc,
-                if matches!(id, 50 | 101 | 121 | 122) {
-                    0x685e56
-                } else {
-                    0x27201c
-                },
-            );
-            SetBkMode(dc, TRANSPARENT as i32);
-            SetDCBrushColor(dc, if id == 50 { 0xfafafa } else { 0xffffff });
+            SetTextColor(dc, ui::INK);
+            SetBkColor(dc, ui::CARD);
+            SetDCBrushColor(dc, ui::CARD);
             GetStockObject(DC_BRUSH) as isize
         }
         // Explorer may send callbacks directly. Defer tracking the menu until after returning.
@@ -725,19 +718,11 @@ fn main() {
         let _graphics = ui::GraphicsSession::start();
         let instance = GetModuleHandleW(nil());
         let class = wide(CLASS);
-        let logo = LoadImageW(
-            nil(),
-            wide(&exe().with_file_name("cline.ico").to_string_lossy()).as_ptr(),
-            IMAGE_ICON,
-            32,
-            32,
-            LR_LOADFROMFILE,
-        );
+        let logo = LoadIconW(instance, LOGO);
         let wc = WNDCLASSW {
             lpfnWndProc: Some(proc),
             hInstance: instance,
             lpszClassName: class.as_ptr(),
-            hbrBackground: (COLOR_BTNFACE + 1) as _,
             hCursor: LoadCursorW(nil(), IDC_ARROW),
             hIcon: logo,
             ..zeroed()
@@ -760,6 +745,7 @@ fn main() {
         if h.is_null() {
             return;
         }
+        ui::dark_title_bar(h);
         let mut bounds = RECT {
             left: 0,
             top: 0,
@@ -776,7 +762,16 @@ fn main() {
             bounds.bottom - bounds.top,
             SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
         );
+        let small_logo = LoadImageW(
+            instance,
+            LOGO,
+            IMAGE_ICON,
+            GetSystemMetrics(SM_CXSMICON),
+            GetSystemMetrics(SM_CYSMICON),
+            0,
+        );
         SendMessageW(h, WM_SETICON, ICON_BIG as usize, logo as isize);
+        SendMessageW(h, WM_SETICON, ICON_SMALL as usize, small_logo as isize);
         let mut app = App {
             h,
             panel: ui::create(h),
@@ -851,8 +846,8 @@ fn main() {
         for f in fonts {
             DeleteObject(f);
         }
-        if !logo.is_null() {
-            DestroyIcon(logo);
+        if !small_logo.is_null() {
+            DestroyIcon(small_logo);
         }
     }
 }

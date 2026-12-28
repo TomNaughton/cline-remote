@@ -50,7 +50,7 @@ function StatusChip({ status }: { status?: string }) {
 	if (status === undefined || status.length === 0) return null;
 	if (status === "running") {
 		return (
-			<span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-sky-950/70 px-1.5 py-0.5 text-[10px] font-medium text-sky-300 pointer-coarse:text-xs">
+			<span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-mint-950/70 px-1.5 py-0.5 text-[10px] font-medium text-mint-300 pointer-coarse:text-xs">
 				<SpinnerDot />
 				running
 			</span>
@@ -144,7 +144,7 @@ function FolderIcon() {
 			stroke="currentColor"
 			strokeWidth="2"
 			aria-hidden="true"
-			className="shrink-0 text-sky-400"
+			className="shrink-0 text-mint-400"
 		>
 			<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />
 		</svg>
@@ -228,7 +228,7 @@ function SessionRow({
 		<div
 			className={`group rounded-lg border px-2.5 py-2 transition ${
 				selected
-					? "border-sky-700/70 bg-slate-800/80"
+					? "border-mint-700/70 bg-slate-800/80"
 					: "border-transparent hover:border-slate-800 hover:bg-slate-800/40"
 			}`}
 			onContextMenu={onContextMenu}
@@ -362,7 +362,7 @@ function RenameSessionDialog({
 						maxLength={120}
 						placeholder={shortId(session.sessionId)}
 						disabled={pending}
-						className="mt-2 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:border-sky-500 focus:ring-2 focus:ring-sky-500/30 disabled:opacity-60 pointer-coarse:min-h-11"
+						className="mt-2 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:border-mint-500 focus:ring-2 focus:ring-mint-500/30 disabled:opacity-60 pointer-coarse:min-h-11"
 					/>
 					<p className="mt-1 text-xs text-slate-500">
 						Shown in the session list; existing messages are unchanged.
@@ -388,7 +388,7 @@ function RenameSessionDialog({
 					<button
 						type="submit"
 						disabled={pending || title.trim().length === 0}
-						className="rounded-lg bg-sky-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-50 pointer-coarse:min-h-11"
+						className="rounded-lg bg-mint-400 px-3 py-1.5 text-sm font-semibold text-on-mint hover:bg-mint-200 disabled:cursor-not-allowed disabled:opacity-50 pointer-coarse:min-h-11"
 					>
 						{pending ? "Saving…" : "Rename"}
 					</button>
@@ -477,7 +477,7 @@ function EditSessionDialog({ session, onClose }: { session: SessionSummary; onCl
 						maxLength={120}
 						placeholder={shortId(session.sessionId)}
 						disabled={pending || loading}
-						className="mt-2 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:border-sky-500 focus:ring-2 focus:ring-sky-500/30 disabled:opacity-60 pointer-coarse:min-h-11"
+						className="mt-2 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:border-mint-500 focus:ring-2 focus:ring-mint-500/30 disabled:opacity-60 pointer-coarse:min-h-11"
 					/>
 				</div>
 				<div>
@@ -492,7 +492,7 @@ function EditSessionDialog({ session, onClose }: { session: SessionSummary; onCl
 						rows={5}
 						placeholder="Original request prompt"
 						disabled={pending || loading}
-						className="mt-2 w-full resize-y rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:border-sky-500 focus:ring-2 focus:ring-sky-500/30 disabled:opacity-60"
+						className="mt-2 w-full resize-y rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:border-mint-500 focus:ring-2 focus:ring-mint-500/30 disabled:opacity-60"
 					/>
 					<p className="mt-1 text-xs text-slate-500">
 						Shown in the session list; existing messages are unchanged.
@@ -524,7 +524,7 @@ function EditSessionDialog({ session, onClose }: { session: SessionSummary; onCl
 					<button
 						type="submit"
 						disabled={pending || loading}
-						className="rounded-lg bg-sky-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-50 pointer-coarse:min-h-11"
+						className="rounded-lg bg-mint-400 px-3 py-1.5 text-sm font-semibold text-on-mint hover:bg-mint-200 disabled:cursor-not-allowed disabled:opacity-50 pointer-coarse:min-h-11"
 					>
 						{pending ? "Saving…" : "Save"}
 					</button>
@@ -1011,13 +1011,13 @@ export function SessionList({ onNavigate }: { onNavigate?: () => void }) {
 						placeholder="Filter sessions…"
 						aria-label="Filter sessions"
 						maxLength={500}
-						className="w-full rounded-md border border-slate-800 bg-slate-950/60 py-1.5 pl-2.5 pr-8 text-xs text-slate-100 outline-none placeholder:text-slate-500 focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20 pointer-coarse:min-h-11"
+						className="w-full rounded-md border border-slate-800 bg-slate-950/60 py-1.5 pl-2.5 pr-8 text-xs text-slate-100 outline-none placeholder:text-slate-500 focus:border-mint-500 focus:ring-2 focus:ring-mint-500/20 pointer-coarse:min-h-11"
 					/>
 					{contentQuery.length > 0 && searchStatus === "loading" && (
 						<span
 							role="status"
 							aria-label="Searching session content"
-							className="pointer-events-none absolute right-8 top-1/2 -translate-y-1/2 text-sky-300"
+							className="pointer-events-none absolute right-8 top-1/2 -translate-y-1/2 text-mint-300"
 						>
 							<SpinnerDot />
 						</span>

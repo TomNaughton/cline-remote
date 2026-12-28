@@ -5,7 +5,7 @@
 [Setup]
 AppId=ClineRemote.Desktop
 AppName=Cline Remote
-AppVersion=0.1.1
+AppVersion=0.1.2
 DefaultDirName={localappdata}\Programs\ClineRemote
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
@@ -14,7 +14,8 @@ OutputDir=dist
 OutputBaseFilename=ClineRemote-Setup-x64
 Compression=lzma2/fast
 SolidCompression=yes
-SetupIconFile=dist\cline.ico
+SetupIconFile=cline.ico
+WizardSmallImageFile=dist\wizard-bot.bmp
 UninstallDisplayIcon={app}\{#Folder}\cline.ico
 CloseApplications=no
 DisableProgramGroupPage=yes

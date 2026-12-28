@@ -16,7 +16,7 @@ function FolderIcon() {
 			stroke="currentColor"
 			strokeWidth="2"
 			aria-hidden="true"
-			className="shrink-0 text-sky-400"
+			className="shrink-0 text-mint-400"
 		>
 			<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />
 		</svg>
@@ -112,7 +112,7 @@ export function WorkspaceBrowserDialog({
 								<button
 									type="button"
 									onClick={() => void navigate(crumb.path)}
-									className="max-w-40 truncate rounded px-1 py-0.5 font-mono text-slate-300 hover:bg-slate-800 hover:text-sky-300 pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center"
+									className="max-w-40 truncate rounded px-1 py-0.5 font-mono text-slate-300 hover:bg-slate-800 hover:text-mint-300 pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center"
 								>
 									{crumb.label}
 								</button>
@@ -133,7 +133,7 @@ export function WorkspaceBrowserDialog({
 								type="button"
 								title={shortcut.path}
 								onClick={() => void navigate(shortcut.path)}
-								className="max-w-44 truncate rounded-full border border-slate-700 bg-slate-950 px-2 py-0.5 text-[11px] text-slate-300 hover:border-sky-700 hover:text-sky-300 pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center pointer-coarse:px-3"
+								className="max-w-44 truncate rounded-full border border-slate-700 bg-slate-950 px-2 py-0.5 text-[11px] text-slate-300 hover:border-mint-700 hover:text-mint-300 pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center pointer-coarse:px-3"
 							>
 								{shortcut.label}
 							</button>
@@ -214,7 +214,7 @@ export function WorkspaceBrowserDialog({
 							onClick={() => {
 								if (listing !== undefined) onSelect(listing.path);
 							}}
-							className="rounded-lg bg-sky-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-50 pointer-coarse:min-h-11"
+							className="rounded-lg bg-mint-400 px-3 py-1.5 text-sm font-semibold text-on-mint hover:bg-mint-200 disabled:cursor-not-allowed disabled:opacity-50 pointer-coarse:min-h-11"
 						>
 							Select this folder
 						</button>

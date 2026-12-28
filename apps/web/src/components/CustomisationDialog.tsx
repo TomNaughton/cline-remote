@@ -35,7 +35,7 @@ const TABS: readonly SettingsTab[] = [
 
 const SOURCE_BADGE: Record<CoreSettingsItem["source"], string> = {
 	global: "border-slate-600 text-slate-300",
-	workspace: "border-sky-700 text-sky-300",
+	workspace: "border-mint-700 text-mint-300",
 	builtin: "border-slate-700 text-slate-400",
 	"global-plugin": "border-violet-700 text-violet-300",
 	"workspace-plugin": "border-violet-600 text-violet-200",
@@ -43,7 +43,7 @@ const SOURCE_BADGE: Record<CoreSettingsItem["source"], string> = {
 
 const PLUGIN_STATUS_BADGE: Record<string, string> = {
 	ready: "border-emerald-700 text-emerald-300",
-	loading: "border-sky-700 text-sky-300",
+	loading: "border-mint-700 text-mint-300",
 	error: "border-red-800 text-red-300",
 	disabled: "border-slate-700 text-slate-400",
 };
@@ -262,7 +262,7 @@ export function CustomisationDialog({ machine, onClose }: CustomisationDialogPro
 							id="customisation-workspace"
 							value={workspaceSelectValue}
 							onChange={(event) => setWorkspaceChoice(event.target.value)}
-							className="min-w-0 flex-1 rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-200 outline-none focus:border-sky-500 pointer-coarse:min-h-11"
+							className="min-w-0 flex-1 rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-200 outline-none focus:border-mint-500 pointer-coarse:min-h-11"
 						>
 							{workspaceOptions.map((option, index) => (
 								<option key={option} value={option}>
@@ -279,7 +279,7 @@ export function CustomisationDialog({ machine, onClose }: CustomisationDialogPro
 								onChange={(event) => setCustomWorkspace(event.target.value)}
 								placeholder="/absolute/path/to/workspace"
 								aria-label="Custom workspace path"
-								className="min-w-0 flex-1 rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-sky-500 pointer-coarse:min-h-11"
+								className="min-w-0 flex-1 rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-mint-500 pointer-coarse:min-h-11"
 							/>
 							<button
 								type="button"
@@ -312,7 +312,7 @@ export function CustomisationDialog({ machine, onClose }: CustomisationDialogPro
 									onClick={() => setActiveTab(tab.type)}
 									className={`rounded-md px-2.5 py-1 text-xs font-medium transition pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center ${
 										selected
-											? "bg-sky-600/20 text-sky-300"
+											? "bg-mint-600/20 text-mint-300"
 											: "text-slate-400 hover:bg-slate-800 hover:text-slate-200"
 									}`}
 								>
@@ -355,7 +355,7 @@ export function CustomisationDialog({ machine, onClose }: CustomisationDialogPro
 								<button
 									type="button"
 									onClick={() => setMcpOpen(true)}
-									className="rounded-md bg-sky-600 px-2 py-1 text-xs font-semibold text-white hover:bg-sky-500 pointer-coarse:min-h-11"
+									className="rounded-md bg-mint-400 px-2 py-1 text-xs font-semibold text-on-mint hover:bg-mint-200 pointer-coarse:min-h-11"
 								>
 									Manage servers
 								</button>
@@ -478,7 +478,7 @@ export function CustomisationDialog({ machine, onClose }: CustomisationDialogPro
 										maxLength={64}
 										placeholder={createType === "rule" ? "e.g. Style guide" : "e.g. Release notes"}
 										disabled={submitting}
-										className="mt-1 w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:border-sky-500 disabled:opacity-60 pointer-coarse:min-h-11"
+										className="mt-1 w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:border-mint-500 disabled:opacity-60 pointer-coarse:min-h-11"
 									/>
 								</div>
 								{createType === "skill" && (
@@ -496,7 +496,7 @@ export function CustomisationDialog({ machine, onClose }: CustomisationDialogPro
 											maxLength={1024}
 											placeholder="What the skill does (shown in the / palette)"
 											disabled={submitting}
-											className="mt-1 w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:border-sky-500 disabled:opacity-60 pointer-coarse:min-h-11"
+											className="mt-1 w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:border-mint-500 disabled:opacity-60 pointer-coarse:min-h-11"
 										/>
 									</div>
 								)}
@@ -518,7 +518,7 @@ export function CustomisationDialog({ machine, onClose }: CustomisationDialogPro
 												: "Steps the skill should follow"
 										}
 										disabled={submitting}
-										className="mt-1 w-full resize-y rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-100 outline-none placeholder:text-slate-500 focus:border-sky-500 disabled:opacity-60"
+										className="mt-1 w-full resize-y rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-100 outline-none placeholder:text-slate-500 focus:border-mint-500 disabled:opacity-60"
 									/>
 								</div>
 								{formError !== undefined && (
@@ -541,7 +541,7 @@ export function CustomisationDialog({ machine, onClose }: CustomisationDialogPro
 									<button
 										type="submit"
 										disabled={submitting || name.trim().length === 0}
-										className="rounded-md bg-sky-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-50 pointer-coarse:min-h-11"
+										className="rounded-md bg-mint-400 px-2.5 py-1.5 text-xs font-semibold text-on-mint hover:bg-mint-200 disabled:cursor-not-allowed disabled:opacity-50 pointer-coarse:min-h-11"
 									>
 										{submitting ? "Creating…" : `Create ${createType}`}
 									</button>
@@ -568,7 +568,7 @@ export function CustomisationDialog({ machine, onClose }: CustomisationDialogPro
 												onChange={() => void handleToggle(item)}
 												aria-label={`Enable ${item.name}`}
 												title={toggleable ? undefined : "This item cannot be toggled from here."}
-												className="mt-0.5 h-4 w-4 shrink-0 accent-sky-500 disabled:cursor-not-allowed disabled:opacity-40 pointer-coarse:h-5 pointer-coarse:w-5"
+												className="mt-0.5 h-4 w-4 shrink-0 accent-mint-500 disabled:cursor-not-allowed disabled:opacity-40 pointer-coarse:h-5 pointer-coarse:w-5"
 											/>
 											<div className="min-w-0 flex-1">
 												<div className="flex flex-wrap items-center gap-x-2 gap-y-1">

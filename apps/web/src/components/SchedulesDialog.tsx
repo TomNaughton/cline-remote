@@ -168,7 +168,7 @@ function statusClass(status: string): string {
 		return "border-red-900 bg-red-950/60 text-red-300";
 	}
 	if (normalized === "aborted") return "border-amber-800 bg-amber-950/50 text-amber-300";
-	return "border-sky-800 bg-sky-950/40 text-sky-200";
+	return "border-mint-800 bg-mint-950/40 text-mint-200";
 }
 
 export interface SchedulesDialogProps {
@@ -475,7 +475,7 @@ export function SchedulesDialog({ machine, onClose }: SchedulesDialogProps) {
 					<button
 						type="button"
 						onClick={openAddForm}
-						className="rounded-md bg-sky-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-sky-500 pointer-coarse:min-h-11"
+						className="rounded-md bg-mint-400 px-2.5 py-1 text-xs font-semibold text-on-mint hover:bg-mint-200 pointer-coarse:min-h-11"
 					>
 						New schedule
 					</button>
@@ -522,7 +522,7 @@ export function SchedulesDialog({ machine, onClose }: SchedulesDialogProps) {
 								value={form.name}
 								onChange={(event) => updateForm("name", event.target.value)}
 								placeholder="Nightly triage"
-								className="mt-1 w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-sky-500 pointer-coarse:min-h-11"
+								className="mt-1 w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-mint-500 pointer-coarse:min-h-11"
 							/>
 							{formErrors.name !== undefined && (
 								<p role="alert" className="mt-1 text-xs text-red-300">
@@ -539,7 +539,7 @@ export function SchedulesDialog({ machine, onClose }: SchedulesDialogProps) {
 								value={form.cronPattern}
 								onChange={(event) => updateForm("cronPattern", event.target.value)}
 								placeholder="*/5 * * * *"
-								className="mt-1 w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-sky-500 pointer-coarse:min-h-11"
+								className="mt-1 w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-mint-500 pointer-coarse:min-h-11"
 							/>
 							<div className="mt-1.5 flex flex-wrap gap-1">
 								{cronPresets.map((preset) => (
@@ -571,7 +571,7 @@ export function SchedulesDialog({ machine, onClose }: SchedulesDialogProps) {
 								onChange={(event) => updateForm("prompt", event.target.value)}
 								rows={3}
 								placeholder="Review open pull requests and summarise blockers."
-								className="mt-1 w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-sky-500"
+								className="mt-1 w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-mint-500"
 							/>
 							{formErrors.prompt !== undefined && (
 								<p role="alert" className="mt-1 text-xs text-red-300">
@@ -593,7 +593,7 @@ export function SchedulesDialog({ machine, onClose }: SchedulesDialogProps) {
 									value={form.workspaceRoot}
 									onChange={(event) => updateForm("workspaceRoot", event.target.value)}
 									placeholder="/absolute/path/to/repo"
-									className="mt-1 w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-sky-500 pointer-coarse:min-h-11"
+									className="mt-1 w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-mint-500 pointer-coarse:min-h-11"
 								/>
 								<datalist id="schedule-workspace-options">
 									{workspaceOptions.map((workspaceRoot) => (
@@ -614,7 +614,7 @@ export function SchedulesDialog({ machine, onClose }: SchedulesDialogProps) {
 									id="schedule-mode"
 									value={form.mode}
 									onChange={(event) => updateForm("mode", event.target.value as ScheduleMode)}
-									className="mt-1 w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-200 outline-none focus:border-sky-500 pointer-coarse:min-h-11"
+									className="mt-1 w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-200 outline-none focus:border-mint-500 pointer-coarse:min-h-11"
 								>
 									<option value="act">act — makes changes</option>
 									<option value="plan">plan — plans only</option>
@@ -640,7 +640,7 @@ export function SchedulesDialog({ machine, onClose }: SchedulesDialogProps) {
 											provider?.models?.[0]?.id ?? provider?.currentModelId ?? "",
 										);
 									}}
-									className="mt-1 w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-200 outline-none focus:border-sky-500 pointer-coarse:min-h-11"
+									className="mt-1 w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-200 outline-none focus:border-mint-500 pointer-coarse:min-h-11"
 								>
 									<option value="">Default model</option>
 									{usableProviders.map((provider) => (
@@ -662,7 +662,7 @@ export function SchedulesDialog({ machine, onClose }: SchedulesDialogProps) {
 									value={form.modelId}
 									disabled={form.providerId.length === 0}
 									onChange={(event) => updateForm("modelId", event.target.value)}
-									className="mt-1 w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-200 outline-none focus:border-sky-500 disabled:opacity-60 pointer-coarse:min-h-11"
+									className="mt-1 w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-200 outline-none focus:border-mint-500 disabled:opacity-60 pointer-coarse:min-h-11"
 								>
 									<option value="">Default model</option>
 									{models.map((model) => (
@@ -696,7 +696,7 @@ export function SchedulesDialog({ machine, onClose }: SchedulesDialogProps) {
 									value={form.timeoutSeconds}
 									onChange={(event) => updateForm("timeoutSeconds", event.target.value)}
 									placeholder="600"
-									className="mt-1 w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-sky-500 pointer-coarse:min-h-11"
+									className="mt-1 w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-mint-500 pointer-coarse:min-h-11"
 								/>
 								{formErrors.timeoutSeconds !== undefined && (
 									<p role="alert" className="mt-1 text-xs text-red-300">
@@ -718,7 +718,7 @@ export function SchedulesDialog({ machine, onClose }: SchedulesDialogProps) {
 									value={form.maxParallel}
 									onChange={(event) => updateForm("maxParallel", event.target.value)}
 									placeholder="1"
-									className="mt-1 w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-sky-500 pointer-coarse:min-h-11"
+									className="mt-1 w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-mint-500 pointer-coarse:min-h-11"
 								/>
 								{formErrors.maxParallel !== undefined && (
 									<p role="alert" className="mt-1 text-xs text-red-300">
@@ -737,7 +737,7 @@ export function SchedulesDialog({ machine, onClose }: SchedulesDialogProps) {
 								value={form.tags}
 								onChange={(event) => updateForm("tags", event.target.value)}
 								placeholder="triage, nightly"
-								className="mt-1 w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-sky-500 pointer-coarse:min-h-11"
+								className="mt-1 w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-mint-500 pointer-coarse:min-h-11"
 							/>
 						</div>
 
@@ -746,7 +746,7 @@ export function SchedulesDialog({ machine, onClose }: SchedulesDialogProps) {
 								type="checkbox"
 								checked={form.enabled}
 								onChange={(event) => updateForm("enabled", event.target.checked)}
-								className="h-4 w-4 accent-sky-500 pointer-coarse:h-5 pointer-coarse:w-5"
+								className="h-4 w-4 accent-mint-500 pointer-coarse:h-5 pointer-coarse:w-5"
 							/>
 							Enabled
 						</label>
@@ -768,7 +768,7 @@ export function SchedulesDialog({ machine, onClose }: SchedulesDialogProps) {
 							<button
 								type="submit"
 								disabled={saving}
-								className="rounded-md bg-sky-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-sky-500 disabled:opacity-50 pointer-coarse:min-h-11"
+								className="rounded-md bg-mint-400 px-2.5 py-1.5 text-xs font-semibold text-on-mint hover:bg-mint-200 disabled:opacity-50 pointer-coarse:min-h-11"
 							>
 								{saving
 									? "Saving…"
@@ -993,7 +993,7 @@ export function SchedulesDialog({ machine, onClose }: SchedulesDialogProps) {
 														disabled={busy}
 														onChange={() => void handleToggle(schedule)}
 														aria-label={`Enable ${schedule.name}`}
-														className="h-4 w-4 accent-sky-500 disabled:opacity-40 pointer-coarse:h-5 pointer-coarse:w-5"
+														className="h-4 w-4 accent-mint-500 disabled:opacity-40 pointer-coarse:h-5 pointer-coarse:w-5"
 													/>
 													{schedule.enabled ? "On" : "Off"}
 												</label>

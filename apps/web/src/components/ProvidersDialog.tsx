@@ -306,7 +306,7 @@ export function ProvidersDialog({ machine, onClose }: ProvidersDialogProps) {
 								value={addChoice}
 								onChange={(event) => setAddChoice(event.target.value)}
 								disabled={adding || unconfigured.length === 0}
-								className="max-w-48 rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-200 outline-none focus:border-sky-500 disabled:opacity-50 pointer-coarse:min-h-11"
+								className="max-w-48 rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-200 outline-none focus:border-mint-500 disabled:opacity-50 pointer-coarse:min-h-11"
 							>
 								<option value="">Add provider…</option>
 								{unconfigured.map((provider) => (
@@ -319,7 +319,7 @@ export function ProvidersDialog({ machine, onClose }: ProvidersDialogProps) {
 								type="button"
 								onClick={() => void handleAdd()}
 								disabled={adding || addChoice.length === 0}
-								className="rounded-md bg-sky-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-40 pointer-coarse:min-h-11"
+								className="rounded-md bg-mint-400 px-2.5 py-1.5 text-xs font-semibold text-on-mint hover:bg-mint-200 disabled:cursor-not-allowed disabled:opacity-40 pointer-coarse:min-h-11"
 							>
 								{adding ? "Adding…" : "Add"}
 							</button>
@@ -457,7 +457,7 @@ export function ProvidersDialog({ machine, onClose }: ProvidersDialogProps) {
 																		placeholder={fieldPlaceholder(field, provider)}
 																		autoComplete="off"
 																		disabled={saving}
-																		className="mt-1 w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-sky-500 disabled:opacity-60 pointer-coarse:min-h-11"
+																		className="mt-1 w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-mint-500 disabled:opacity-60 pointer-coarse:min-h-11"
 																	/>
 																</div>
 															))
@@ -486,7 +486,7 @@ export function ProvidersDialog({ machine, onClose }: ProvidersDialogProps) {
 															<button
 																type="submit"
 																disabled={saving || provider.fields.length === 0}
-																className="rounded-md bg-sky-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-40 pointer-coarse:min-h-11"
+																className="rounded-md bg-mint-400 px-2.5 py-1.5 text-xs font-semibold text-on-mint hover:bg-mint-200 disabled:cursor-not-allowed disabled:opacity-40 pointer-coarse:min-h-11"
 															>
 																{saving ? "Saving…" : "Save"}
 															</button>
@@ -511,7 +511,7 @@ export function ProvidersDialog({ machine, onClose }: ProvidersDialogProps) {
 													aria-label={`Models for ${item.name}`}
 													placeholder="One model id per line"
 													disabled={savingModels}
-													className="w-full resize-y rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-sky-500 disabled:opacity-60"
+													className="w-full resize-y rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-mint-500 disabled:opacity-60"
 												/>
 												<div className="flex flex-wrap items-center gap-1.5">
 													<button
@@ -584,7 +584,7 @@ export function ProvidersDialog({ machine, onClose }: ProvidersDialogProps) {
 													<button
 														type="submit"
 														disabled={savingModels}
-														className="rounded-md bg-sky-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-40 pointer-coarse:min-h-11"
+														className="rounded-md bg-mint-400 px-2.5 py-1.5 text-xs font-semibold text-on-mint hover:bg-mint-200 disabled:cursor-not-allowed disabled:opacity-40 pointer-coarse:min-h-11"
 													>
 														{savingModels ? "Saving…" : "Save models"}
 													</button>

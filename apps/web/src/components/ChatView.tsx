@@ -213,7 +213,7 @@ export function ChatView() {
 				<div
 					role="status"
 					aria-live="polite"
-					className="shrink-0 truncate border-b border-slate-800 bg-slate-950/70 px-3 py-1 text-center text-[11px] font-medium text-sky-300 sm:px-5"
+					className="shrink-0 truncate border-b border-slate-800 bg-slate-950/70 px-3 py-1 text-center text-[11px] font-medium text-mint-300 sm:px-5"
 				>
 					{teamBanner}
 				</div>
@@ -284,7 +284,7 @@ export function ChatView() {
 								stroke="currentColor"
 								strokeWidth="3"
 								aria-hidden="true"
-								className="h-3 w-3 animate-spin text-sky-400"
+								className="h-3 w-3 animate-spin text-mint-400"
 							>
 								<path d="M12 3a9 9 0 1 0 9 9" strokeLinecap="round" />
 							</svg>

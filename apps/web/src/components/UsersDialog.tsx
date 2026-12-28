@@ -5,9 +5,9 @@ import { useAppStore } from "../lib/store";
 import { DialogFrame } from "./AddMachineDialog";
 
 const INPUT_CLASS =
-	"w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:border-sky-500 focus:ring-2 focus:ring-sky-500/30 disabled:opacity-60 pointer-coarse:min-h-11";
+	"w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:border-mint-500 focus:ring-2 focus:ring-mint-500/30 disabled:opacity-60 pointer-coarse:min-h-11";
 const SELECT_CLASS =
-	"rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-200 outline-none focus:border-sky-500 disabled:opacity-50 pointer-coarse:min-h-11";
+	"rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-200 outline-none focus:border-mint-500 disabled:opacity-50 pointer-coarse:min-h-11";
 const BUTTON_CLASS =
 	"rounded-md border border-slate-700 px-2 py-1 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-slate-100 disabled:cursor-not-allowed disabled:opacity-40 pointer-coarse:min-h-11";
 
@@ -296,7 +296,7 @@ export function UsersDialog({ onClose }: { onClose: () => void }) {
 						<button
 							type="submit"
 							disabled={busy || newUsername.trim().length === 0 || newPassword.length === 0}
-							className="rounded-lg bg-sky-600 px-3 py-2 text-sm font-semibold text-white hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-50 pointer-coarse:min-h-11"
+							className="rounded-lg bg-mint-400 px-3 py-2 text-sm font-semibold text-on-mint hover:bg-mint-200 disabled:cursor-not-allowed disabled:opacity-50 pointer-coarse:min-h-11"
 						>
 							{busy ? "Working…" : "Create"}
 						</button>

@@ -195,7 +195,7 @@ export function AddMachineDialog({ open, onClose }: AddMachineDialogProps) {
 						<button
 							type="button"
 							onClick={onClose}
-							className="rounded-lg bg-sky-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-sky-500 pointer-coarse:min-h-11"
+							className="rounded-lg bg-mint-400 px-3 py-1.5 text-sm font-semibold text-on-mint hover:bg-mint-200 pointer-coarse:min-h-11"
 						>
 							Done
 						</button>
@@ -215,7 +215,7 @@ export function AddMachineDialog({ open, onClose }: AddMachineDialogProps) {
 							maxLength={80}
 							placeholder="e.g. build-box"
 							disabled={pending}
-							className="mt-2 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:border-sky-500 focus:ring-2 focus:ring-sky-500/30 disabled:opacity-60 pointer-coarse:min-h-11"
+							className="mt-2 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:border-mint-500 focus:ring-2 focus:ring-mint-500/30 disabled:opacity-60 pointer-coarse:min-h-11"
 						/>
 						<p className="mt-1 text-xs text-slate-500">
 							A label for the machine running `cline-remote-agent`.
@@ -241,7 +241,7 @@ export function AddMachineDialog({ open, onClose }: AddMachineDialogProps) {
 						<button
 							type="submit"
 							disabled={pending || name.trim().length === 0}
-							className="rounded-lg bg-sky-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-50 pointer-coarse:min-h-11"
+							className="rounded-lg bg-mint-400 px-3 py-1.5 text-sm font-semibold text-on-mint hover:bg-mint-200 disabled:cursor-not-allowed disabled:opacity-50 pointer-coarse:min-h-11"
 						>
 							{pending ? "Creating…" : "Generate pairing token"}
 						</button>

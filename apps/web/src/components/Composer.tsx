@@ -90,7 +90,7 @@ const REASON_LEVELS: Array<{ value: ReasonLevel; label: string }> = [
 ];
 
 const SELECT_CLASS =
-	"max-w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-200 outline-none focus:border-sky-500 disabled:opacity-50 pointer-coarse:min-h-11";
+	"max-w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-200 outline-none focus:border-mint-500 disabled:opacity-50 pointer-coarse:min-h-11";
 
 const COMPACTION_OPTIONS: Array<{ value: CompactionChoice; label: string }> = [
 	{ value: "off", label: "Compaction: off" },
@@ -1009,11 +1009,11 @@ export function Composer() {
 			onDrop={onDrop}
 		>
 			{draggingFiles && (
-				<div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center border-2 border-dashed border-sky-500 bg-sky-950/60 text-sm font-medium text-sky-200">
+				<div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center border-2 border-dashed border-mint-500 bg-mint-950/60 text-sm font-medium text-mint-200">
 					Drop images to attach
 				</div>
 			)}
-			<div className="mx-auto w-full max-w-3xl px-3 py-3 sm:px-5">
+			<div className="mx-auto w-full max-w-3xl px-3 py-2 sm:px-5 sm:py-3">
 				{lastError !== undefined && (
 					<div
 						role="alert"
@@ -1040,7 +1040,7 @@ export function Composer() {
 						<button
 							type="button"
 							onClick={() => void loadCatalog(selectedMachineId, true)}
-							className="ml-2 font-medium text-sky-400 hover:underline"
+							className="ml-2 font-medium text-mint-400 hover:underline"
 						>
 							Retry
 						</button>
@@ -1058,7 +1058,7 @@ export function Composer() {
 								aria-pressed={mode === value}
 								className={`inline-flex items-center justify-center px-2.5 py-1 text-xs font-medium pointer-coarse:min-h-11 pointer-coarse:min-w-11 ${
 									mode === value
-										? "bg-sky-600 text-white"
+										? "bg-mint-400 text-on-mint"
 										: "bg-slate-900 text-slate-300 hover:bg-slate-800"
 								} disabled:opacity-50`}
 							>
@@ -1071,7 +1071,7 @@ export function Composer() {
 						activeWorkspaceRoot !== undefined && (
 							<span
 								title={`Workspace: ${activeWorkspaceRoot}`}
-								className="inline-flex max-w-44 items-center gap-1 rounded-md border border-slate-800 bg-slate-950 px-2 py-1 text-xs text-slate-400"
+								className="inline-flex max-w-44 items-center gap-1 rounded-md border border-slate-800 bg-slate-950 px-2 py-1 text-xs text-slate-400 max-sm:min-w-0 max-sm:flex-1"
 							>
 								<span aria-hidden="true">📁</span>
 								<span className="truncate font-mono">{pathBasename(activeWorkspaceRoot)}</span>
@@ -1091,7 +1091,7 @@ export function Composer() {
 									setWorkspaceChoice(value);
 								}}
 								disabled={streaming}
-								className={SELECT_CLASS}
+								className={`${SELECT_CLASS} max-sm:min-w-0 max-sm:flex-1`}
 							>
 								{workspaceOptions.map((workspace, index) => (
 									<option key={workspace} value={workspace} title={workspace}>
@@ -1135,14 +1135,14 @@ export function Composer() {
 								</span>
 							)}
 							{isCustomWorkspace && (
-								<span className="inline-flex items-center gap-1">
+								<span className="inline-flex items-center gap-1 max-sm:w-full">
 									<input
 										aria-label="Custom workspace path"
 										value={customWorkspace}
 										onChange={(event) => setCustomWorkspace(event.target.value)}
 										disabled={streaming}
 										placeholder="/path/on/machine"
-										className="w-56 rounded-md border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-sky-500 disabled:opacity-50 pointer-coarse:min-h-11"
+										className="w-56 rounded-md border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-mint-500 disabled:opacity-50 max-sm:min-w-0 max-sm:flex-1 pointer-coarse:min-h-11"
 									/>
 									<button
 										type="button"
@@ -1163,7 +1163,7 @@ export function Composer() {
 						onClick={() => setSettingsOpen((open) => !open)}
 						aria-expanded={settingsOpen}
 						aria-controls="composer-settings"
-						className="inline-flex items-center gap-1 rounded-md border border-slate-700 px-3 py-1 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-slate-100 pointer-coarse:min-h-11 sm:hidden"
+						className="inline-flex items-center gap-1 rounded-md border border-slate-700 px-2 py-1 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-slate-100 pointer-coarse:min-h-11 sm:hidden"
 					>
 						<svg
 							viewBox="0 0 24 24"
@@ -1250,7 +1250,7 @@ export function Composer() {
 								checked={autoApproveTools}
 								onChange={(event) => setAutoApproveTools(event.target.checked)}
 								disabled={streaming}
-								className={`h-4 w-4 ${autoApproveTools ? "accent-amber-500" : "accent-sky-500"}`}
+								className={`h-4 w-4 ${autoApproveTools ? "accent-amber-500" : "accent-mint-500"}`}
 							/>
 							Auto-approve tools (skip approval prompts)
 						</label>
@@ -1258,7 +1258,7 @@ export function Composer() {
 						<label
 							title="Allow Cline to spawn subagents for parallel or delegated work. Applies from the next message."
 							className={`inline-flex cursor-pointer items-center gap-1.5 text-xs pointer-coarse:min-h-11 ${
-								enableSubagents ? "text-sky-300" : "text-slate-300"
+								enableSubagents ? "text-mint-300" : "text-slate-300"
 							}`}
 						>
 							<input
@@ -1266,7 +1266,7 @@ export function Composer() {
 								checked={enableSubagents}
 								onChange={(event) => setEnableSubagents(event.target.checked)}
 								disabled={streaming}
-								className={`h-4 w-4 ${enableSubagents ? "accent-sky-500" : "accent-slate-500"}`}
+								className={`h-4 w-4 ${enableSubagents ? "accent-mint-500" : "accent-slate-500"}`}
 							/>
 							Allow subagents
 						</label>
@@ -1292,7 +1292,7 @@ export function Composer() {
 								checked={enableTeams && !autoApproveTools}
 								onChange={(event) => setEnableTeams(event.target.checked)}
 								disabled={streaming || autoApproveTools}
-								className={`h-4 w-4 ${enableTeams ? "accent-emerald-500" : "accent-sky-500"}`}
+								className={`h-4 w-4 ${enableTeams ? "accent-emerald-500" : "accent-mint-500"}`}
 							/>
 							Enable agent teams (experimental)
 							{autoApproveTools && (
@@ -1364,7 +1364,7 @@ export function Composer() {
 											}}
 											placeholder="Use Cline's default system prompt"
 											rows={4}
-											className="w-full resize-y rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-sky-500"
+											className="w-full resize-y rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-mint-500"
 										/>
 									</div>
 								</details>
@@ -1387,7 +1387,7 @@ export function Composer() {
 											updateSessionOptions(next);
 										}}
 										placeholder="Cline default"
-										className="w-28 rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-sky-500 pointer-coarse:min-h-11"
+										className="w-28 rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-mint-500 pointer-coarse:min-h-11"
 									/>
 									<span className="text-[11px] text-slate-500">
 										Empty = Cline's default iteration limit.
@@ -1402,7 +1402,7 @@ export function Composer() {
 								onClick={() => void handleTakeOver()}
 								disabled={takingOver}
 								title="Adopt this session into the Cline hub so new turns stream live (thinking included)"
-								className="ml-auto rounded-md border border-sky-800 bg-sky-950/50 px-2 py-1 text-xs font-medium text-sky-300 hover:bg-sky-900/60 disabled:opacity-50 pointer-coarse:min-h-11"
+								className="ml-auto rounded-md border border-mint-800 bg-mint-950/50 px-2 py-1 text-xs font-medium text-mint-300 hover:bg-mint-900/60 disabled:opacity-50 pointer-coarse:min-h-11"
 							>
 								{takingOver ? "Taking over…" : "Take over in Hub"}
 							</button>
@@ -1443,7 +1443,7 @@ export function Composer() {
 											}}
 											className={`block w-full truncate px-3 py-1 text-left font-mono text-xs ${
 												index === mention.index
-													? "bg-sky-900/60 text-sky-200"
+													? "bg-mint-900/60 text-mint-200"
 													: "text-slate-300 hover:bg-slate-800"
 											}`}
 										>
@@ -1481,7 +1481,7 @@ export function Composer() {
 											}}
 											className={`flex w-full items-baseline gap-2 px-3 py-1 text-left text-xs ${
 												index === slash.index
-													? "bg-sky-900/60 text-sky-200"
+													? "bg-mint-900/60 text-mint-200"
 													: "text-slate-300 hover:bg-slate-800"
 											}`}
 										>
@@ -1511,7 +1511,7 @@ export function Composer() {
 										key={item.promptId}
 										className={`flex items-start gap-2 rounded-lg border px-2 py-1.5 text-xs ${
 											isEditing
-												? "border-sky-700 bg-sky-950/40 text-sky-100"
+												? "border-mint-700 bg-mint-950/40 text-mint-100"
 												: "border-slate-800 bg-slate-950/60 text-slate-300"
 										}`}
 									>
@@ -1682,7 +1682,7 @@ export function Composer() {
 														? "Message Cline… (@ files, / commands, Enter to send)"
 														: "Message Cline… (@ files, / commands, Ctrl/⌘+Enter to send)"
 							}
-							className="max-h-[220px] min-h-[42px] flex-1 resize-none rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:border-sky-500 focus:ring-2 focus:ring-sky-500/30 disabled:opacity-60"
+							className="max-h-[220px] min-h-[42px] flex-1 resize-none rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:border-mint-500 focus:ring-2 focus:ring-mint-500/30 disabled:opacity-60"
 						/>
 						<div className="flex shrink-0 flex-col items-stretch gap-1">
 							<button
@@ -1691,7 +1691,7 @@ export function Composer() {
 								disabled={
 									editingPromptId !== undefined ? !canSaveEdit : streaming ? !canQueue : !canSend
 								}
-								className="shrink-0 rounded-xl bg-sky-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-50 pointer-coarse:min-h-11"
+								className="shrink-0 rounded-xl bg-mint-400 px-4 py-2.5 text-sm font-semibold text-on-mint hover:bg-mint-200 disabled:cursor-not-allowed disabled:opacity-50 pointer-coarse:min-h-11"
 							>
 								{submitting
 									? editingPromptId !== undefined

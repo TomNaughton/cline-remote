@@ -67,7 +67,10 @@ export function LoginView() {
 				className="w-full max-w-sm rounded-2xl border border-slate-800 bg-slate-900 p-6 shadow-2xl"
 			>
 				<div className="mb-6">
-					<h1 className="text-xl font-semibold tracking-tight">Cline Remote</h1>
+					<h1 className="flex items-center gap-2.5 text-xl font-semibold tracking-tight">
+						<img src="/icon.svg" alt="" width="28" height="28" />
+						Cline Remote
+					</h1>
 					<p className="mt-1 text-sm text-slate-400">Sign in to control your Cline sessions.</p>
 				</div>
 				<label htmlFor="login-username" className="block text-sm font-medium text-slate-300">
@@ -84,7 +87,7 @@ export function LoginView() {
 					onChange={(event) => setUsername(event.target.value)}
 					disabled={pending}
 					placeholder="admin"
-					className="mt-2 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:border-sky-500 focus:ring-2 focus:ring-sky-500/30 disabled:opacity-60 pointer-coarse:min-h-11"
+					className="mt-2 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:border-mint-500 focus:ring-2 focus:ring-mint-500/30 disabled:opacity-60 pointer-coarse:min-h-11"
 				/>
 				<label htmlFor="login-password" className="mt-4 block text-sm font-medium text-slate-300">
 					Password
@@ -97,7 +100,7 @@ export function LoginView() {
 					value={password}
 					onChange={(event) => setPassword(event.target.value)}
 					disabled={pending}
-					className="mt-2 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:border-sky-500 focus:ring-2 focus:ring-sky-500/30 disabled:opacity-60 pointer-coarse:min-h-11"
+					className="mt-2 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:border-mint-500 focus:ring-2 focus:ring-mint-500/30 disabled:opacity-60 pointer-coarse:min-h-11"
 				/>
 				{error !== undefined && (
 					<p
@@ -110,7 +113,7 @@ export function LoginView() {
 				<button
 					type="submit"
 					disabled={pending || username.trim().length === 0 || password.length === 0}
-					className="mt-5 w-full rounded-lg bg-sky-600 px-3 py-2 text-sm font-semibold text-white transition hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-50 pointer-coarse:min-h-11"
+					className="mt-5 w-full rounded-lg bg-mint-400 px-3 py-2 text-sm font-semibold text-on-mint transition hover:bg-mint-200 disabled:cursor-not-allowed disabled:opacity-50 pointer-coarse:min-h-11"
 				>
 					{pending ? "Signing in…" : "Sign in"}
 				</button>

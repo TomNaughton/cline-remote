@@ -116,7 +116,7 @@ export function QuestionModal({
 							type="button"
 							onClick={() => void selectSession(machineId, sessionId)}
 							title="Open this session"
-							className="mt-1 block max-w-full truncate text-left text-xs text-slate-400 hover:text-sky-300 hover:underline"
+							className="mt-1 block max-w-full truncate text-left text-xs text-slate-400 hover:text-mint-300 hover:underline"
 						>
 							{machineName} · {sessionTitle}
 						</button>
@@ -167,7 +167,7 @@ export function QuestionModal({
 								type="button"
 								onClick={() => void respond(option)}
 								disabled={submitting || expired || !canRespond}
-								className="flex items-center gap-3 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-left text-sm text-slate-100 hover:border-sky-500 hover:bg-slate-800 disabled:opacity-50 pointer-coarse:min-h-11"
+								className="flex items-center gap-3 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-left text-sm text-slate-100 hover:border-mint-500 hover:bg-slate-800 disabled:opacity-50 pointer-coarse:min-h-11"
 							>
 								<span className="flex h-6 w-6 shrink-0 items-center justify-center rounded border border-slate-600 font-mono text-xs text-slate-400">
 									{index + 1}
